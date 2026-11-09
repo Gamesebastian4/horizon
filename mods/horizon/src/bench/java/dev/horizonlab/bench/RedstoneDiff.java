@@ -6,13 +6,18 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Dev-only: one machine of tools/redstone_diff.py at a time, in a frozen world. The client frame loop
@@ -37,6 +42,15 @@ public final class RedstoneDiff {
     private volatile boolean wantStart;
     private volatile boolean started;
     private boolean stepIssued;
+    /** The event of this tick to send next, and the state of a click in progress (see {@link #click}). */
+    private int eventIndex;
+    private boolean clickTeleported;
+    private boolean clickQueued;
+    private volatile boolean clickDone;
+    private JsonArray backTo;
+    /** When the click in progress began, and the step it waits on (see {@link #stuck}). */
+    private long clickSince;
+    private String clickWait;
     /** The game time when the current {@code ServerLevel.tick} call began. */
     private long headTime;
     private volatile int finished;
@@ -90,16 +104,104 @@ public final class RedstoneDiff {
         if (!started) return false;
         if (finished >= ticks) return true;
         if (!stepIssued) {
-            stepIssued = true;
             // The commands scheduled for this tick, before the tick runs: the server takes them in order.
-            if (machine.has("events") && machine.getAsJsonObject("events").has(String.valueOf(finished))) {
-                for (var line : machine.getAsJsonObject("events").getAsJsonArray(String.valueOf(finished))) {
-                    mc.player.connection.sendCommand(line.getAsString());
+            JsonArray events = machine.has("events") && machine.getAsJsonObject("events").has(String.valueOf(finished))
+                    ? machine.getAsJsonObject("events").getAsJsonArray(String.valueOf(finished)) : new JsonArray();
+            while (eventIndex < events.size()) {
+                var event = events.get(eventIndex);
+                if (event.isJsonObject()) {
+                    if (!click(mc, event.getAsJsonObject())) return false;
+                } else {
+                    mc.player.connection.sendCommand(event.getAsString());
                 }
+                eventIndex++;
             }
+            // The tick's last teleport back is waited for too: the step runs with the player at the camera spot,
+            // where the frame loop holds it again once no click is in progress.
+            if (!back(mc)) return false;
+            eventIndex = 0;
+            stepIssued = true;
             mc.player.connection.sendCommand("tick step 1");
         }
         return false;
+    }
+
+    /**
+     * A player's right-click on a lever or button (redstone_diff.py --build), over several frames: stand within
+     * reach of it (where Horizon's player stands for the same click), use it with the empty main hand on the
+     * server, stand back. Each teleport is waited for. The use is the server's
+     * own ServerPlayerGameMode.useItemOn: a click packet from this client reached the server but changed
+     * nothing. It skips the packet's reach and line-of-sight checks, which Horizon's click goes through.
+     */
+    private boolean click(Minecraft mc, JsonObject c) {
+        mc.player.getAbilities().flying = true;  // creative: hold still where the teleports put it
+        if (!back(mc)) return false;  // the previous click's teleport back
+        JsonArray stand = c.getAsJsonArray("stand");
+        if (!clickTeleported) {
+            mc.player.connection.sendCommand("tp @s " + xyz(stand));
+            clickTeleported = true;
+            clickSince = System.nanoTime();
+            clickWait = "the teleport to " + xyz(stand);
+            return false;
+        }
+        if (!near(mc, stand)) return false;
+        JsonArray u = c.getAsJsonArray("use");
+        BlockPos pos = new BlockPos(u.get(0).getAsInt(), u.get(1).getAsInt(), u.get(2).getAsInt());
+        if (!clickQueued) {
+            // What the server runs for a right-click packet once its checks pass, on the server thread; the tick
+            // step waits until it has run.
+            clickQueued = true;
+            clickDone = false;
+            clickWait = "the click on " + pos.toShortString();
+            var server = mc.getSingleplayerServer();
+            server.execute(() -> {
+                ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+                p.gameMode.useItemOn(p, p.level(), p.getMainHandItem(), InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
+                clickDone = true;
+            });
+            return false;
+        }
+        if (!clickDone) return false;
+        clickQueued = false;
+        backTo = c.getAsJsonArray("back");
+        mc.player.connection.sendCommand("tp @s " + xyz(backTo));
+        clickTeleported = false;
+        clickSince = System.nanoTime();
+        clickWait = "the teleport back";
+        return true;
+    }
+
+    /** The teleport back from a click has landed (or there was none). */
+    private boolean back(Minecraft mc) {
+        if (backTo != null) {
+            if (!near(mc, backTo)) return false;
+            backTo = null;
+            clickWait = null;
+        }
+        return true;
+    }
+
+    /**
+     * What a click has waited on for over 10 s, or null. A player pushed out of a block at its stand point never
+     * gets near it; the bench reports this as a timeout instead of waiting for the script's.
+     */
+    String stuck() {
+        return clickWait != null && System.nanoTime() - clickSince > 10_000_000_000L
+                ? "tick " + finished + ": " + clickWait : null;
+    }
+
+    /** A click is in progress: the frame loop must not hold the player at the camera spot meanwhile. */
+    boolean clicking() {
+        return clickTeleported || clickQueued || backTo != null;
+    }
+
+    private static boolean near(Minecraft mc, JsonArray at) {
+        return mc.player.position().distanceToSqr(at.get(0).getAsDouble(), at.get(1).getAsDouble(), at.get(2).getAsDouble()) < 0.0625;
+    }
+
+    private static String xyz(JsonArray a) {
+        return a.get(0).getAsDouble() + " " + a.get(1).getAsDouble() + " " + a.get(2).getAsDouble();
     }
 
     JsonObject result() {
