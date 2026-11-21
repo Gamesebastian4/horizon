@@ -450,7 +450,12 @@ const fn game_fallback_for(os: &str, arch: &str) -> Option<&'static str> {
 /// needs this archive rather than the platform's `.tar.gz`.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub const LAUNCHER_APPIMAGE_ASSET: Option<&str> = Some("horizon-launcher-linux-x86_64.AppImage");
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+pub const LAUNCHER_APPIMAGE_ASSET: Option<&str> = Some("horizon-launcher-linux-arm64.AppImage");
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
 pub const LAUNCHER_APPIMAGE_ASSET: Option<&str> = None;
 
 const LAUNCHER_BINARY: &str = if cfg!(windows) {
@@ -5570,7 +5575,14 @@ pub fn {f}("
                 "horizon-launcher-windows-arm64.zip"
             ))
         );
-        assert_eq!(platform_assets("linux", "aarch64"), None);
+        assert_eq!(
+            platform_assets("linux", "aarch64"),
+            Some((
+                "horizon-linux-arm64.tar.gz",
+                "horizon-launcher-linux-arm64.tar.gz"
+            ))
+        );
+        assert_eq!(platform_assets("linux", "arm"), None);
         assert_eq!(platform_assets("macos", "x86"), None);
         assert_eq!(
             ASSET,
@@ -5916,10 +5928,13 @@ pub fn {f}("
                 build.contains(&format!("asset: {game}")),
                 "game-build.yml builds no {game}"
             );
-            // Signed (SHA256SUMS), then published. Windows ARM64's and, for a snapshot, Intel
-            // macOS's build may fail without holding the release, so both steps name them again.
+            // Signed (SHA256SUMS), then published. Windows ARM64's, Linux ARM64's and, for a snapshot,
+            // Intel macOS's build may fail without holding the release, so both steps name them again.
             let named = nightly.matches(&format!("dist/{game}")).count();
-            let optional = matches!((os, arch), ("windows", "aarch64") | ("macos", "x86_64"));
+            let optional = matches!(
+                (os, arch),
+                ("windows", "aarch64") | ("macos", "x86_64") | ("linux", "aarch64")
+            );
             assert!(
                 named == 2 || (optional && named > 2),
                 "nightly-build.yml must sign and publish {game} ({os} {arch})"
@@ -6563,6 +6578,11 @@ pub fn {f}("
         assert_eq!(
             launcher_asset_running_from(true),
             Some("horizon-launcher-linux-x86_64.AppImage")
+        );
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        assert_eq!(
+            launcher_asset_running_from(true),
+            Some("horizon-launcher-linux-arm64.AppImage")
         );
     }
 
