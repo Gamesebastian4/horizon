@@ -1410,14 +1410,23 @@ fn a_portable_secrets_file_takes_the_shared_session_lock() {
     // file: they take the session lock the keychain's stores use, in the data folder.
     let path = secrets_file("portable-lock");
     let lock = path.parent().unwrap().join("account-session.lock");
-    assert_eq!(FileStore::portable(path.clone()).lock_file(), Some(lock));
+    assert_eq!(
+        FileStore::portable(path.clone()).lock_file(),
+        Some(lock.clone())
+    );
     // The file beside the keychain (Layered) keeps the keychain's lock alone.
     assert_eq!(FileStore::new(path.clone()).lock_file(), None);
+    // Another process opens the lock file on its own: it waits while an operation runs. Checked on
+    // the file itself, untimed: the in-process half is one mutex every test in this binary shares.
     let store = FileStore::portable(path.clone());
     let held = session::lock(&store).unwrap();
-    assert!(session::lock_within(&store, Some(Duration::from_millis(100))).is_err());
+    let other = std::fs::File::open(&lock).unwrap();
+    assert!(matches!(
+        other.try_lock_shared(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
     drop(held);
-    assert!(session::lock_within(&store, Some(Duration::from_millis(100))).is_ok());
+    other.try_lock_shared().unwrap();
     remove_secrets_dir(&path);
 }
 

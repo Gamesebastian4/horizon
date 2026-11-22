@@ -143,6 +143,18 @@ pub fn is_on() -> bool {
     data_folder().is_some()
 }
 
+/// Where the launcher keeps a download or a scratch file for a moment: `tmp` in a portable
+/// launcher's data folder, so nothing goes to the computer's own temporary folder; that folder
+/// (`system`) otherwise.
+pub fn temp_dir_for(data: Option<PathBuf>, system: PathBuf) -> PathBuf {
+    data.map_or(system, |data| data.join("tmp"))
+}
+
+/// [`temp_dir_for`] this launcher.
+pub fn temp_dir() -> PathBuf {
+    temp_dir_for(data_folder(), std::env::temp_dir())
+}
+
 /// A portable launcher's data folder: [`ENV`]'s value.
 pub fn data_folder() -> Option<PathBuf> {
     std::env::var_os(ENV)
@@ -227,6 +239,17 @@ mod tests {
         );
         assert!(outside(data, &[("HORIZON_HOME", Some(data.join("game")))]).is_empty());
         assert!(outside(data, &[("HORIZON_HOME", None)]).is_empty());
+    }
+
+    #[test]
+    fn a_portable_launcher_keeps_its_downloads_in_its_own_folder() {
+        let system = PathBuf::from("/tmp");
+        let data = PathBuf::from("/usb/HZ/data");
+        assert_eq!(
+            temp_dir_for(Some(data), system.clone()),
+            PathBuf::from("/usb/HZ/data/tmp")
+        );
+        assert_eq!(temp_dir_for(None, system.clone()), system);
     }
 
     #[test]
