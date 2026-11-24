@@ -1,25 +1,30 @@
 //! Structure processors (`worldgen/processor_list`) and template placement.
-use super::{BlockInfo, BoundingBox, Mirror, Rotation, StructureResources, StructureTemplate};
-use crate::{
-    fluid::FluidKind,
-    heightmap::HeightmapType,
-    nbt::{Compound, JavaString, Tag},
-    registry::BlockStateId,
-    worldgen::{
-        DecodeError,
-        block_feature::FeatureBlockBindings,
-        feature::FeatureWorld,
-        placement::{PlacementContext, PlacementQueryError},
-        rule_test::RuleTest,
-        value_provider::IntProvider,
-    },
-};
 use horizon_core::{
     position::BlockPos,
     random::{LegacyRandom, PositionalRandom, RandomSource, position_seed},
 };
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc};
+use {
+    super::{BlockInfo, Mirror, Rotation, StructureResources, StructureTemplate},
+    horizon_core::bounding_box::BoundingBox,
+};
+use {
+    crate::{
+        fluid::FluidKind,
+        heightmap::HeightmapType,
+        registry::BlockStateId,
+        worldgen::{
+            DecodeError,
+            block_feature::FeatureBlockBindings,
+            feature::FeatureWorld,
+            placement::{PlacementContext, PlacementQueryError},
+            rule_test::RuleTest,
+            value_provider::IntProvider,
+        },
+    },
+    horizon_core::nbt::{Compound, JavaString, Tag},
+};
 
 mod litho;
 mod pillars;
@@ -671,40 +676,29 @@ impl SpawnerMobs {
     }
 }
 
+/// A block holder set in any form `crate::holder_set` reads; a tag no pack
+/// defines holds no blocks.
 fn holder_set(
     value: &Value,
     bindings: &FeatureBlockBindings<'_>,
 ) -> Result<Arc<BTreeSet<BlockStateId>>, DecodeError> {
-    let names: Vec<&str> = match value {
-        Value::String(s) => vec![s.as_str()],
-        Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
-        _ => return Err(DecodeError::Field("block holder set")),
+    let lookup = super::super::block_feature::BlockSetLookup {
+        bindings,
+        unknown_tags_empty: true,
     };
-    let mut out = BTreeSet::new();
-    for name in names {
-        if let Some(tag) = name.strip_prefix('#') {
-            let tag = super::super::tags::identifier(tag)?;
-            out.extend(
-                bindings
-                    .tags
-                    .get(&tag)
-                    .map(|s| s.iter().copied())
-                    .into_iter()
-                    .flatten(),
-            );
-        } else {
-            let name = super::super::tags::identifier(name)?;
-            out.extend(
-                bindings
-                    .blocks
-                    .get(&name)
-                    .ok_or_else(|| DecodeError::Registry(format!("unknown block {name}")))?
-                    .iter()
-                    .copied(),
-            );
+    let ids = match value {
+        Value::Array(list) => {
+            let mut ids = Vec::new();
+            for value in list.iter().filter(|value| value.is_string()) {
+                ids.extend(
+                    crate::holder_set::resolve(value, &lookup).map_err(DecodeError::Registry)?,
+                );
+            }
+            ids
         }
-    }
-    Ok(Arc::new(out))
+        _ => crate::holder_set::resolve(value, &lookup).map_err(DecodeError::Registry)?,
+    };
+    Ok(Arc::new(ids.into_iter().collect()))
 }
 pub(super) fn json_to_nbt(value: &Value) -> Tag {
     match value {
@@ -1546,8 +1540,9 @@ pub fn place_in_world<W: FeatureWorld + PlacementContext>(
         } else {
             None
         };
-        let state = resources.transforms.rotate(
+        let state = resources.transforms.rotate_at(
             resources.transforms.mirror(info.state, settings.mirror),
+            info.pos,
             settings.rotation,
         );
         if info.nbt.is_some() {
@@ -1564,6 +1559,9 @@ pub fn place_in_world<W: FeatureWorld + PlacementContext>(
                     None => settings.random.as_deref_mut().map_or(0, |r| r.long()),
                 };
                 nbt.insert("LootTableSeed".into(), Tag::Long(seed));
+            }
+            if let Some(transform) = resources.registry.structure_block_entity_transform.get() {
+                transform.transform(info.pos, &mut nbt, settings.rotation, settings.mirror);
             }
             world.set_block_entity(info.pos, *nbt)?;
         }
@@ -1688,9 +1686,24 @@ fn place_entities<W: PlacementContext>(
             rot[0] = Tag::Float((rotated + mirrored - yaw).to_bits());
             nbt.insert("Rotation".into(), Tag::List(rot));
         }
-        // HangingEntity.rotate/mirror: the facing turns with the template.
+        // HangingEntity.rotate then HangingEntity.mirror: rotate first, then
+        // apply mirror's rotation on the rotated direction.
         if let Some(&Tag::Byte(f)) = nbt.get(&"Facing".into()) {
-            nbt.insert("Facing".into(), Tag::Byte(turn_facing(f, mirror, rotation)));
+            nbt.insert(
+                "Facing".into(),
+                Tag::Byte(turn_facing_3d(f, mirror, rotation)),
+            );
+        }
+        let is_painting = matches!(
+            nbt.get(&"id".into()),
+            Some(Tag::String(id))
+                if matches!(id.to_string_lossy().as_str(), "minecraft:painting" | "painting")
+        );
+        if is_painting && let Some(&Tag::Byte(f)) = nbt.get(&"facing".into()) {
+            nbt.insert(
+                "facing".into(),
+                Tag::Byte(turn_facing_2d(f, mirror, rotation)),
+            );
         }
         if settings.finalize_entities {
             nbt.insert("horizon:finalize".into(), Tag::Byte(1));
@@ -1699,28 +1712,52 @@ fn place_entities<W: PlacementContext>(
     }
     Ok(())
 }
-/// A 3D data value (2 north, 3 south, 4 west, 5 east) mirrored then rotated.
-fn turn_facing(f: i8, mirror: Mirror, rotation: Rotation) -> i8 {
-    if !(2..=5).contains(&f) {
-        return f;
-    }
-    let mirrored = match (mirror, f) {
-        (Mirror::LeftRight, 2) => 3,
-        (Mirror::LeftRight, 3) => 2,
-        (Mirror::FrontBack, 4) => 5,
-        (Mirror::FrontBack, 5) => 4,
-        (_, f) => f,
-    };
-    // Clockwise order: north, east, south, west.
-    let order = [2, 5, 3, 4];
-    let i = order.iter().position(|&d| d == mirrored).unwrap_or(0);
-    let steps = match rotation {
+
+fn rotation_steps(rotation: Rotation) -> usize {
+    match rotation {
         Rotation::None => 0,
         Rotation::Clockwise90 => 1,
         Rotation::Clockwise180 => 2,
         Rotation::Counterclockwise90 => 3,
-    };
-    order[(i + steps) % 4]
+    }
+}
+
+/// A 3D data value (2 north, 3 south, 4 west, 5 east) rotated then mirrored.
+fn turn_facing_3d(f: i8, mirror: Mirror, rotation: Rotation) -> i8 {
+    if !(2..=5).contains(&f) {
+        return f;
+    }
+    // Clockwise order: north (2), east (5), south (3), west (4).
+    let cw = [2, 5, 3, 4];
+    let idx = cw.iter().position(|&d| d == f).unwrap_or(0);
+    let rotated = cw[(idx + rotation_steps(rotation)) % 4];
+
+    match (mirror, rotated) {
+        (Mirror::LeftRight, 2) => 3,
+        (Mirror::LeftRight, 3) => 2,
+        (Mirror::FrontBack, 4) => 5,
+        (Mirror::FrontBack, 5) => 4,
+        (_, d) => d,
+    }
+}
+
+/// A 2D painting facing value (0 south, 1 west, 2 north, 3 east) rotated then mirrored.
+fn turn_facing_2d(f: i8, mirror: Mirror, rotation: Rotation) -> i8 {
+    if !(0..=3).contains(&f) {
+        return f;
+    }
+    // Clockwise order for 2D values: south (0), west (1), north (2), east (3).
+    let cw = [0, 1, 2, 3];
+    let idx = cw.iter().position(|&d| d == f).unwrap_or(0);
+    let rotated = cw[(idx + rotation_steps(rotation)) % 4];
+
+    match (mirror, rotated) {
+        (Mirror::LeftRight, 0) => 2,
+        (Mirror::LeftRight, 2) => 0,
+        (Mirror::FrontBack, 1) => 3,
+        (Mirror::FrontBack, 3) => 1,
+        (_, d) => d,
+    }
 }
 
 /// StructureTemplate.updateShapeAtEdge over the placed positions' voxel
@@ -1803,6 +1840,25 @@ fn update_shape_at_edge<W: PlacementContext>(
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn plain_block_lists_expand_tags_and_ignore_non_strings() {
+        let (mut tag, _) = horizon_core::nbt::parse_snbt(r#"{DataVersion:0,states:[{id:"minecraft:air"},{id:"minecraft:cave_air"},{id:"minecraft:void_air"},{id:"minecraft:oak_log"}],defaults:{"minecraft:air":0,"minecraft:cave_air":1,"minecraft:void_air":2,"minecraft:oak_log":3}}"#).unwrap();
+        *tag.get_mut("DataVersion").unwrap() = Tag::Int(crate::DATA_VERSION);
+        let registry = crate::registry::BlockRegistry::from_nbt(&tag).unwrap();
+        let tags = BTreeMap::from([("minecraft:logs".into(), vec!["minecraft:oak_log".into()])]);
+        let bindings = FeatureBlockBindings::with_tags(&registry, BTreeSet::new(), &tags).unwrap();
+        assert_eq!(
+            *holder_set(&json!(["#minecraft:logs", 19, false, {}]), &bindings).unwrap(),
+            BTreeSet::from([BlockStateId(3)])
+        );
+        assert!(
+            holder_set(&json!(["#minecraft:missing", null]), &bindings)
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     fn spawner(value: Value) -> SpawnerMobs {
         SpawnerMobs::decode(&value, |v| {
@@ -2189,5 +2245,45 @@ mod tests {
             with_properties_of(&registry, "a:missing", BlockStateId(0)),
             None
         );
+    }
+
+    #[test]
+    fn turn_facing_3d_and_2d_rotate_before_mirror() {
+        // 3D: 2=north, 3=south, 4=west, 5=east; 0/1 and out-of-range pass through.
+        for (facing, mirror, rotation, expected) in [
+            (2, Mirror::None, Rotation::Clockwise90, 5),
+            (2, Mirror::LeftRight, Rotation::Clockwise90, 5),
+            (2, Mirror::None, Rotation::Clockwise180, 3),
+            (2, Mirror::None, Rotation::Counterclockwise90, 4),
+            (2, Mirror::LeftRight, Rotation::None, 3),
+            (5, Mirror::FrontBack, Rotation::None, 4),
+            (2, Mirror::FrontBack, Rotation::Clockwise90, 4), // N->E, then E->W
+            (0, Mirror::LeftRight, Rotation::Clockwise90, 0),
+            (1, Mirror::FrontBack, Rotation::Clockwise180, 1),
+            (9, Mirror::LeftRight, Rotation::Clockwise90, 9),
+        ] {
+            assert_eq!(
+                turn_facing_3d(facing, mirror, rotation),
+                expected,
+                "3d facing={facing} mirror={mirror:?} rot={rotation:?}"
+            );
+        }
+
+        // 2D: 0=south, 1=west, 2=north, 3=east.
+        for (facing, mirror, rotation, expected) in [
+            (2, Mirror::None, Rotation::Clockwise90, 3),
+            (2, Mirror::LeftRight, Rotation::Clockwise90, 3),
+            (2, Mirror::None, Rotation::Clockwise180, 0),
+            (2, Mirror::None, Rotation::Counterclockwise90, 1),
+            (2, Mirror::LeftRight, Rotation::None, 0),
+            (3, Mirror::FrontBack, Rotation::None, 1),
+            (-1, Mirror::LeftRight, Rotation::Clockwise90, -1),
+        ] {
+            assert_eq!(
+                turn_facing_2d(facing, mirror, rotation),
+                expected,
+                "2d facing={facing} mirror={mirror:?} rot={rotation:?}"
+            );
+        }
     }
 }
