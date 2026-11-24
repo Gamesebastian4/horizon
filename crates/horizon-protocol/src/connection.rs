@@ -1362,6 +1362,15 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// A connection over one end of a [`Pipe`] that frames as the network
+    /// does (VarInt lengths, compression), not as the in-memory transport.
+    fn network_pipe(pipe: Pipe) -> Connection {
+        let mut c = Connection::local(pipe);
+        c.reader.memory = false;
+        c.writer.memory = false;
+        c
+    }
+
     /// A body of `len` bytes (its id first) that does not compress to nothing.
     fn body_of(id: u8, len: usize) -> Vec<u8> {
         let mut body = vec![id];
@@ -1376,10 +1385,10 @@ mod tests {
     fn a_framed_read_gives_the_frame_as_it_was_sent() {
         let (a, b) = Pipe::pair();
         let lens = [1, 2, 63, 64, 65, 300, 4000, 70_000, 200_000];
-        let mut sender = Connection::local(b);
+        let mut sender = network_pipe(b);
         sender.set_compression(64);
         sender.enable_encryption(&[5; 16]);
-        let mut c = Connection::local(a);
+        let mut c = network_pipe(a);
         c.set_compression(64);
         c.enable_encryption(&[5; 16]);
         for (i, &len) in lens.iter().enumerate() {
@@ -1401,11 +1410,17 @@ mod tests {
     #[test]
     fn no_frame_with_compression_off() {
         let (a, b) = Pipe::pair();
-        let mut sender = Connection::local(b);
-        let mut c = Connection::local(a);
-        for len in [1, 300, 70_000] {
+        let mut sender = network_pipe(b);
+        let mut c = network_pipe(a);
+        let lens = [1, 300, 70_000];
+        // The largest frame is more than the pipe holds: it is sent while read.
+        let sending = std::thread::spawn(move || {
+            for len in lens {
+                sender.send(&body_of(4, len)).unwrap();
+            }
+        });
+        for len in lens {
             let body = body_of(4, len);
-            sender.send(&body).unwrap();
             let got = c.reader.recv_framed().unwrap();
             assert_eq!(
                 got,
@@ -1416,6 +1431,7 @@ mod tests {
                 }
             );
         }
+        sending.join().unwrap();
     }
 
     /// Framed and plain reads mixed on one stream that arrives 7 bytes at a
@@ -1425,7 +1441,7 @@ mod tests {
     #[test]
     fn framed_and_plain_reads_mix_on_a_stream_cut_in_pieces() {
         let (a, b) = Pipe::pair();
-        let mut sender = Connection::local(b);
+        let mut sender = network_pipe(b);
         sender.set_compression(64);
         sender.enable_encryption(&[9; 16]);
         let bodies: Vec<Vec<u8>> = [3, 70, 64, 500, 1, 63, 9000, 65]
@@ -1441,7 +1457,7 @@ mod tests {
             sender.writer.frame_into(&contents, &mut stream);
             sent.push(contents);
         }
-        let mut c = Connection::local(a);
+        let mut c = network_pipe(a);
         c.set_compression(64);
         c.enable_encryption(&[9; 16]);
         let mut got = Vec::new();
@@ -1489,9 +1505,9 @@ mod tests {
     #[test]
     fn a_held_frame_outlives_the_buffer_moving() {
         let (a, b) = Pipe::pair();
-        let mut sender = Connection::local(b);
+        let mut sender = network_pipe(b);
         sender.set_compression(64);
-        let mut c = Connection::local(a);
+        let mut c = network_pipe(a);
         c.set_compression(64);
         let (_socket, mut reader, _writer) = c.detach();
         let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -1567,10 +1583,10 @@ mod tests {
             let refusals: Vec<(String, i64)> = (0..4)
                 .map(|how| {
                     let (a, b) = Pipe::pair();
-                    let mut sender = Connection::local(b);
+                    let mut sender = network_pipe(b);
                     sender.set_compression(64);
                     sender.writer.send_contents(&contents).unwrap();
-                    let mut c = Connection::local(a);
+                    let mut c = network_pipe(a);
                     c.set_compression(64);
                     let counters = c.reader.counters.clone();
                     let error = match how {
@@ -1619,7 +1635,7 @@ mod tests {
     /// server's end of the pipe.
     fn adapted() -> (Connection, Connection) {
         let (a, b) = Pipe::pair();
-        let mut c = Connection::local(a);
+        let mut c = network_pipe(a);
         c.adapt(crate::adapter::ServerVersion::V26_2);
         let mut intention = crate::buf::Writer::new();
         intention.varint(crate::ids::handshake::serverbound::INTENTION);
@@ -1629,7 +1645,7 @@ mod tests {
         intention.varint(2);
         c.send(&intention.data).unwrap();
         c.set_compression(16);
-        let mut server = Connection::local(b);
+        let mut server = network_pipe(b);
         assert_eq!(server.recv().unwrap().0, 0, "the handshake");
         server.set_compression(16);
         (c, server)
@@ -1646,9 +1662,9 @@ mod tests {
         assert_eq!(got.compressed, None, "a version adapter's packet");
 
         let (a, b) = Pipe::pair();
-        let mut client = Connection::local(b);
+        let mut client = network_pipe(b);
         client.set_compression(16);
-        let mut c = Connection::local(a);
+        let mut c = network_pipe(a);
         c.serve_older(crate::adapter::ServerVersion::V26_2);
         c.set_compression(16);
         client.send(&login_hello()).unwrap();
@@ -1663,9 +1679,9 @@ mod tests {
     #[test]
     fn buffered_framed_gives_a_frame_only_for_a_packet_as_it_arrived() {
         let (a, b) = Pipe::pair();
-        let mut client = Connection::local(b);
+        let mut client = network_pipe(b);
         client.set_compression(16);
-        let mut c = Connection::local(a);
+        let mut c = network_pipe(a);
         c.serve_older(crate::adapter::ServerVersion::V26_2);
         c.set_compression(16);
         let mut bytes = Vec::new();
