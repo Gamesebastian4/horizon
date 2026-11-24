@@ -46,11 +46,13 @@ python tools/redstone_diff.py --build some.schem --floor stone --ticks 100
   waits over 10 s stops the run with what it waited on. A click on a button that is still pressed changes
   nothing, on both sides.
 - An input's `state` (`on` or `off`) is checked, not applied: a click toggles a lever, so the tool follows each
-  lever from its saved state through the clicks before the input and stops if the click would do the opposite.
+  lever from its saved state through the clicks before the input and stops, before either game starts, if the
+  click would do the opposite. A `command` input can change a lever, so after one the tool no longer predicts:
+  each game reports the block its click left, and the run stops if that isn't the `state`.
   A button input can only be `on`. Other fields of an input are reported as not applied.
 - `command` runs a command, with `setblock`/`fill`/`clone` coordinates as offsets. Other commands can't hold
-  coordinates (`execute positioned`, `data merge block`, `summon`...): the tool refuses them, since their numbers
-  would be world positions.
+  coordinates, relative ones (`~ ~ ~`, `^ ^ ^1`) included (`execute positioned`, `data merge block`,
+  `summon`...): the tool refuses them, since they would be world positions or the player's, not the build's.
 - The structure is placed with `/setblock`, bottom layer first, with block entities (container contents, a
   comparator's output) as SNBT; air and structure voids are skipped, entities are not placed (the tool says how
   many there were). After the setup the tool checks that vanilla has every block it placed, and stops with the

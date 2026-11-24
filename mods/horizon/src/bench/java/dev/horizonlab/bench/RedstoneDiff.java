@@ -41,13 +41,19 @@ public final class RedstoneDiff {
     /** The server may take the snapshot of the machine as set up. */
     private volatile boolean wantStart;
     private volatile boolean started;
-    private boolean stepIssued;
+    /**
+     * Cleared by the server thread after {@link #finished} counts the tick, so a frame that sees it cleared
+     * reads the next tick's events and not the stepped tick's again.
+     */
+    private volatile boolean stepIssued;
     /** The event of this tick to send next, and the state of a click in progress (see {@link #click}). */
     private int eventIndex;
     private boolean clickTeleported;
     private boolean clickQueued;
     private volatile boolean clickDone;
     private JsonArray backTo;
+    /** The block each click left, in order, for the tool to hold against the input's "state". */
+    private final JsonArray clicked = new JsonArray();
     /** When the click in progress began, and the step it waits on (see {@link #stuck}). */
     private long clickSince;
     private String clickWait;
@@ -83,8 +89,8 @@ public final class RedstoneDiff {
             }
         } else if (d.started && level.getGameTime() != d.headTime) {
             d.snapshots.add(d.snapshot(level, d.finished + 1));
-            d.stepIssued = false;
             d.finished++;
+            d.stepIssued = false;
         }
     }
 
@@ -158,6 +164,7 @@ public final class RedstoneDiff {
                 ServerPlayer p = server.getPlayerList().getPlayers().get(0);
                 p.gameMode.useItemOn(p, p.level(), p.getMainHandItem(), InteractionHand.MAIN_HAND,
                         new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
+                clicked.add(describe(p.level().getBlockState(pos)));
                 clickDone = true;
             });
             return false;
@@ -208,6 +215,7 @@ public final class RedstoneDiff {
         JsonObject e = new JsonObject();
         e.addProperty("machine", machine.get("name").getAsString());
         e.add("snapshots", snapshots);
+        e.add("clicked", clicked);
         return e;
     }
 

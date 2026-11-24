@@ -302,7 +302,8 @@ def move(line, origin):
     w = line.split()
     count = {'setblock': 3, 'fill': 6, 'clone': 9}.get(w[0].lstrip('/'))
     if not count:
-        if re.search(r'(?<!\S)[~^]?-?[\d.]+(\s+[~^]?-?[\d.]+){2}(?!\S)', line):
+        coordinate = r'(?:[~^]-?[\d.]*|-?[\d.]+)'  # a number, or ~ and ^ with or without one
+        if re.search(rf'(?<!\S){coordinate}(\s+{coordinate}){{2}}(?!\S)', line):
             raise SystemExit(f'build: {line!r}: only setblock, fill and clone may hold coordinates (offsets from the build\'s origin)')
         return line
     if len(w) <= count or not all(re.fullmatch(r'-?\d+', t) for t in w[1:count + 1]):
@@ -349,21 +350,7 @@ def finite(v):
 
 
 def snbt_of(node):
-    """SNBT of a tagged value (TypedNbt), or of a plain one (lra_schem: ints and doubles, no byte or long; an
-    int outside int range gets an L, as it was a long)."""
-    if not (isinstance(node, tuple) and len(node) == 2 and isinstance(node[0], int)):
-        v = node
-        if isinstance(v, dict):
-            return '{' + ','.join(f'{json.dumps(k)}:{snbt_of(x)}' for k, x in v.items()) + '}'
-        if isinstance(v, list):
-            return '[' + ','.join(snbt_of(x) for x in v) + ']'
-        if isinstance(v, bytes):
-            return '[B;' + ','.join(map(str, signed_bytes(v))) + ']'
-        if isinstance(v, float):
-            return finite(v) + 'd'
-        if isinstance(v, int) and not isinstance(v, bool) and not -2**31 <= v < 2**31:
-            return f'{v}L'
-        return json.dumps(v) if isinstance(v, str) else str(v)
+    """SNBT of a tagged value (TypedNbt), each number and array with the type it was saved as."""
     t, v = node
     if t in (5, 6):
         return finite(v) + 'fd'[t - 5]
@@ -392,6 +379,24 @@ def check_version(path, version):
               'since then will not place, and the run stops if one does not', file=sys.stderr)
 
 
+def tagged_root(data):
+    r = TypedNbt(data)
+    tag = r.unpack('>B')
+    r.string()
+    return r.payload(tag)[1]
+
+
+def schem_block_entities(path):
+    """A .schem's block entities with their tags, {(x, y, z): compound}: lra_schem reads plain values, and SNBT
+    written from those would make a byte an int and an int array a list."""
+    root = tagged_root(gzip.decompress(path.read_bytes()))
+    if 'Schematic' in root and root['Schematic'][0] == 10:
+        root = root['Schematic'][1]
+    newer = 'Version' in root and root['Version'][1] >= 3
+    listed = (root['Blocks'][1] if newer else root).get('BlockEntities') or root.get('TileEntities') or (9, [])
+    return {tuple(e['Pos'][1]): e['Data'][1] if newer and 'Data' in e else e for _, e in listed[1]}
+
+
 def structure_cells(path):
     """A structure's blocks as {(x, y, z): (state, SNBT of its block entity or '')}, without air and voids."""
     if not path.is_file():
@@ -404,19 +409,15 @@ def structure_cells(path):
         if schem['entities']:
             print(f'build: {path.name} has {len(schem["entities"])} entities; they are not placed', file=sys.stderr)
         cells = {(x, y, z): (state, '') for x, y, z, state in schem['cells'] if state not in SKIP}
-        for be in schem['block_entities']:
-            pos = tuple(be['pos'])
-            data = {k: v for k, v in be['data'].items() if k not in ('Id', 'id', 'Pos', 'x', 'y', 'z')}
+        for pos, entity in schem_block_entities(path).items():
+            data = {k: v for k, v in entity.items() if k not in ('Id', 'id', 'Pos', 'x', 'y', 'z')}
             if pos in cells and data:
-                cells[pos] = (cells[pos][0], snbt_of(data))
+                cells[pos] = (cells[pos][0], snbt_of((10, data)))
         return cells
     data = path.read_bytes()
     if data[:2] == b'\x1f\x8b':
         data = gzip.decompress(data)
-    r = TypedNbt(data)
-    tag = r.unpack('>B')
-    r.string()
-    root = r.payload(tag)[1]
+    root = tagged_root(data)
     check_version(path, plain(root['DataVersion']) if 'DataVersion' in root else 0)
     palette = root['palette'] if 'palette' in root else root['palettes'][1][0]
     states = []
@@ -512,8 +513,9 @@ def from_build(path, ticks, floor):
         raise SystemExit(f'build: {structure} is {hi[1] - lo[1] + 1} blocks tall; with its margin it must fit in -64..319')
     centre = [(box[0] + box[3]) / 2, box[4] + 4.0, (box[2] + box[5]) / 2]
     ticks = ticks if ticks is not None else int(manifest.get('measure_ticks', 40))
-    # Each lever's power as the clicks before an input leave it (only clicks change a lever here), so an input
-    # with a "state" that its click would undo stops the run instead of doing the opposite.
+    # Each lever's power as the clicks before an input leave it, so an input with a "state" that its click would
+    # undo stops here, before either game starts. That holds while only clicks have run: a command input can
+    # change a lever, so after one the saved state says nothing, and what each game's click left decides (left).
     powered = {pos: 'powered=true' in state for pos, (state, _) in cells.items()}
     events = {}
     inputs = manifest.get('inputs', [])
@@ -533,15 +535,18 @@ def from_build(path, ticks, floor):
                 raise SystemExit(f'build: input {n}: {action} at {list(pos)}, but the structure has {name} there')
             if action == 'button' and want == 'off':
                 raise SystemExit(f'build: input {n}: a click presses a button; it cannot turn one off')
-            if action == 'lever':
+            if action == 'lever' and powered is not None:
                 if want is not None and powered[pos] == (want == 'on'):
                     raise SystemExit(f'build: input {n}: the lever at {list(pos)} is already {want} at tick {tick} '
                                      '(as saved, and after the clicks before it); its click would turn it '
                                      + ('off' if want == 'on' else 'on'))
                 powered[pos] = not powered[pos]
             event = {'use': at(pos), 'stand': at(stand_point(cells, lo[1] if floor else None, pos)), 'back': centre}
+            if want:
+                event['want'] = want
         elif action == 'command':
             event = move(step['command'], origin)
+            powered = None
         else:
             raise SystemExit(f'build: input {n}: action {action!r}; this tool runs lever, button and command')
         events.setdefault(tick, []).append(event)
@@ -565,6 +570,21 @@ def unplaced(m, frame):
         if got != want:
             out.append((pos, want, got))
     return out
+
+
+def clicks(m):
+    """A machine's clicks in the order they run."""
+    return [e for tick in sorted(m['events']) if tick < m['ticks'] for e in m['events'][tick] if isinstance(e, dict)]
+
+
+def left(event, state, side):
+    """Stops the run if a click left its switch in another state than its input's "state". state is the block
+    as that game has it right after the click: the saved state and the clicks before it (from_build) say
+    nothing once a command input has changed the switch."""
+    want = event.get('want')
+    if want and ('powered=true' in state) != (want == 'on'):
+        x, y, z = event['use']
+        raise SystemExit(f'{side}: the click on {x} {y} {z} left {state}, and its input\'s "state" is "{want}"')
 
 
 def norm(state):
@@ -658,6 +678,8 @@ def run_vanilla(batch, args, work):
             result[e['machine']] = [
                 {'tick': s['tick'], 'blocks': clean_blocks(s['blocks'], s['signals']), 'entities': s['entities']}
                 for s in e['snapshots']]
+            for click, state in zip(clicks(next(m for _, m in batch if m['name'] == e['machine'])), e['clicked']):
+                left(click, state, 'vanilla')
         if e.get('event') == 'timeout':
             raise SystemExit('vanilla driver timed out in ' + e.get('phase', '?'))
     return result
@@ -689,7 +711,8 @@ def click(ctl, event):
     """A player's right-click on a lever or button: stand over it in creative, click, and wait until the
     server's block has changed, so the click is in before the tick is stepped. A button still pressed doesn't
     change on a click, in vanilla too, so that click isn't waited for. (Vanilla's side uses the block on its
-    server directly, without the reach and line-of-sight checks this click goes through.)"""
+    server directly, without the reach and line-of-sight checks this click goes through.) The block the click
+    left is checked against the input's "state" (left)."""
     x, y, z = event['use']
     def state():
         return ctl.json('simulation', 'blocks', x, y, z, x, y, z)['blocks']
@@ -700,11 +723,13 @@ def click(ctl, event):
     time.sleep(0.2)
     ctl.run('interact', x, y, z)
     for _ in range(300):
-        if pressed or state() != before:
+        after = before if pressed else state()
+        if after != before or pressed:
             break
         time.sleep(0.01)
     else:
         raise SystemExit(f'horizon: the click on {x} {y} {z} did not change the block')
+    left(event, after[0][3] if after else 'minecraft:air', 'horizon')
     ctl.run('tp', *event['back'])
     ctl.command('gamemode spectator')
 

@@ -59,13 +59,13 @@ def structure():
     return gzip.compress(root)
 
 
-def schem(entities=0, version=None):
+def schem(entities=0, version=None, chest_tags=b''):
     """A Sponge v2 schematic, 2x1x1: a lever on the floor east of a chest holding one item."""
     palette = compound(tag(3, 'minecraft:air', struct.pack('>i', 0)), tag(3, 'minecraft:chest[facing=north,type=single,waterlogged=false]', struct.pack('>i', 1)),
                        tag(3, 'minecraft:lever[face=floor,facing=north,powered=false]', struct.pack('>i', 2)))
     item = compound(tag(8, 'id', string('minecraft:stone')), tag(1, 'Slot', b'\x00'), tag(3, 'count', struct.pack('>i', 1)))
     chest = compound(tag(11, 'Pos', struct.pack('>iiii', 3, 0, 0, 0)), tag(8, 'Id', string('minecraft:chest')),
-                     tag(9, 'Items', compounds([item])))
+                     tag(9, 'Items', compounds([item])), chest_tags)
     version = rd.data_version() if version is None else version
     root = tag(10, '', compound(tag(3, 'Version', struct.pack('>i', 2)), tag(3, 'DataVersion', struct.pack('>i', version)),
                                 tag(2, 'Width', struct.pack('>h', 2)),
@@ -127,7 +127,7 @@ class BuildFileTests(unittest.TestCase):
         self.assertEqual(m['ticks'], 30)
         self.assertEqual(m['setup'], [
             f'setblock {ox} {oy} {oz} minecraft:chest[facing=north,type=single,waterlogged=false]'
-            '{"Items":[{"id":"minecraft:stone","Slot":0,"count":1}]}',
+            '{"Items":[{"id":"minecraft:stone","Slot":0b,"count":1}]}',
             f'setblock {ox + 1} {oy} {oz} minecraft:lever[face=floor,facing=north,powered=false]',
         ])
         click = m['events'][2][0]
@@ -138,6 +138,30 @@ class BuildFileTests(unittest.TestCase):
                             for h in (0, 1)))
         self.assertLessEqual(math.dist(eye, [ox + 1.5, oy + 0.5, oz + 0.5]), 4)
         self.assertEqual(m['events'][5], [f'setblock {ox} {oy + 1} {oz} stone'])
+
+    def test_a_schematic_block_entity_keeps_its_tag_types(self):
+        custom = compound(tag(11, 'ids', struct.pack('>iii', 2, 1, 2)), tag(12, 'big', struct.pack('>iq', 1, 5)),
+                          tag(7, 'raw', struct.pack('>i', 1) + b'\xc8'), tag(2, 'short', struct.pack('>h', 7)))
+        (self.dir / 'typed.schem').write_bytes(schem(chest_tags=tag(4, 'LootTableSeed', struct.pack('>q', 9)) + tag(10, 'custom', custom)))
+        self.assertEqual(rd.structure_cells(self.dir / 'typed.schem')[(0, 0, 0)][1],
+                         '{"Items":[{"id":"minecraft:stone","Slot":0b,"count":1}],"LootTableSeed":9L,'
+                         '"custom":{"ids":[I;1,2],"big":[L;5],"raw":[B;-56],"short":7s}}')
+
+    def test_a_lever_state_after_a_command_is_read_from_the_click_not_predicted(self):
+        # Saved off; the command turns it on. The saved state would call "off" already true and let "on" through.
+        power = {'tick': 1, 'action': 'command', 'command': 'setblock 1 0 0 lever[face=floor,facing=north,powered=true]'}
+        m, _ = self.run_build(self.manifest([power, {'tick': 2, 'action': 'lever', 'pos': [1, 0, 0], 'state': 'off'},
+                                             {'tick': 3, 'action': 'lever', 'pos': [1, 0, 0], 'state': 'off'}]))
+        first, second = rd.clicks(m)
+        rd.left(first, 'minecraft:lever[face=floor,facing=north,powered=false]', 'vanilla')
+        with self.assertRaisesRegex(SystemExit, 'vanilla: the click on .* left minecraft:lever.*powered=true.*"off"'):
+            rd.left(second, 'minecraft:lever[face=floor,facing=north,powered=true]', 'vanilla')
+
+    def test_a_horizon_click_that_leaves_the_other_state_stops(self):
+        ctl = mock.Mock()
+        ctl.json.side_effect = [{'blocks': [[0, 0, 0, f'minecraft:lever[face=floor,facing=north,powered={p}]']]} for p in ('true', 'false')]
+        with mock.patch.object(rd.time, 'sleep'), self.assertRaisesRegex(SystemExit, 'horizon: the click on 0 0 0 left'):
+            rd.click(ctl, {'use': [0, 0, 0], 'stand': [0.5, 1, 1.5], 'back': [0, 10, 0], 'want': 'on'})
 
     def test_a_lever_input_whose_click_would_undo_its_state_stops(self):
         # Saved off: the first click turns it on, so a second "on" would turn it off.
@@ -209,9 +233,14 @@ class BuildFileTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             rd.move('data merge block 0 0 0 {Lock:"x"}', (10, 20, 30))
 
+    def test_commands_with_bare_relative_coordinates_are_refused(self):
+        for line in ('summon minecraft:pig ~ ~ ~', 'execute positioned ^ ^ ^1 run say hi', 'tp @s ~ ~5 ~'):
+            with self.assertRaises(SystemExit, msg=line):
+                rd.move(line, (10, 20, 30))
+        self.assertEqual(rd.move('say ~ hi ^', (10, 20, 30)), 'say ~ hi ^')
+
     def test_snbt_signs_bytes_marks_longs_and_refuses_infinity(self):
-        self.assertEqual(rd.snbt_of({'a': b'\xc8\x01', 'seed': 1 << 40}), '{"a":[B;-56,1],"seed":1099511627776L}')
-        self.assertEqual(rd.snbt_of((7, [200, 1])), '[B;-56,1]')
+        self.assertEqual(rd.snbt_of((10, {'a': (7, [200, 1]), 'seed': (4, 1 << 40)})), '{"a":[B;-56,1],"seed":1099511627776L}')
         with self.assertRaises(SystemExit):
             rd.snbt_of((5, float('inf')))
 
