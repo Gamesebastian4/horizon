@@ -868,7 +868,18 @@ impl Legacy {
             }
             let tree = (**part).clone();
             let mut layer = match (jem, &rules) {
-                (Some(&(name, _, jem)), Some(rules)) => CemLayer::build(&tree, jem, name, rules),
+                (Some(&(name, path, jem)), Some(rules)) => {
+                    // Its numbered files were made for the same old texture.
+                    let variants = load_variants(root, path, |jem| {
+                        let mut variant = CemLayer::build(&tree, jem, name, rules);
+                        old_layout(Arc::make_mut(&mut variant.model), self.taller);
+                        variant.legacy = legacy.clone();
+                        variant
+                    });
+                    let mut layer = CemLayer::build(&tree, jem, name, rules);
+                    layer.variants = variants;
+                    layer
+                }
                 _ => CemLayer {
                     model: Arc::new(tree),
                     animation: None,
@@ -1300,6 +1311,44 @@ mod tests {
         let leg = get(&layer.model, "right_hind_leg");
         assert_eq!(leg.polygons[0].vertices[2][4], 0.625);
         assert_eq!(get(&layer.model, "cem#0").polygons[0].vertices[0][4], 0.25);
+    }
+
+    #[test]
+    fn a_pre_1_21_5_pig_keeps_its_random_models() {
+        let pig = |boxes: usize| {
+            let boxes =
+                vec![r#"{"coordinates": [0, 0, 0, 1, 1, 1], "textureOffset": [0, 0]}"#; boxes];
+            format!(
+                r#"{{"textureSize": [64, 32], "models": [{{"part": "head", "boxes": [{}]}}]}}"#,
+                boxes.join(",")
+            )
+        };
+        let mut leg = plane("right_hind_leg", vec![]);
+        leg.polygons[0].vertices[2][4] = 0.3125; // v 20 of the 64x64 texture
+        let tree = plane("root", vec![plane("head", vec![]), leg]);
+        let (one, two) = (pig(1), pig(2));
+        let files = [
+            ("optifine/cem/pig.jem", one.as_str()),
+            ("optifine/cem/pig2.jem", two.as_str()),
+            ("optifine/cem/pig.properties", "models.1=2\n"),
+            ("textures/entity/pig/pig.png", ""),
+        ];
+        let keys = ["pig#main", "cold_pig#main"];
+        let pigs = models("legacy-variants", &files, &keys, &tree);
+        for key in keys {
+            assert!(pigs.model_rules(key).is_some(), "{key}");
+            let variant = pigs.layer_picked(key, 2).unwrap();
+            assert_eq!(get(&variant.model, "cem#0").polygons.len(), 12, "{key}");
+            assert_eq!(
+                variant.texture_for("entity/pig/pig_cold"),
+                Some("entity/pig/pig")
+            );
+            let leg = get(&variant.model, "right_hind_leg");
+            assert_eq!(
+                leg.polygons[0].vertices[2][4], 0.625,
+                "{key}: the old layout"
+            );
+        }
     }
 
     #[test]

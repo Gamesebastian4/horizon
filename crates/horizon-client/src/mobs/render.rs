@@ -2326,7 +2326,9 @@ fn render_visible(
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cem_key = cem_key(&model_key);
-    let custom_body = (!cem.is_empty()).then(|| cem.layer_of(cem_key, m)).flatten();
+    let custom_body = (!cem.is_empty())
+        .then(|| cem.layer_of(cem_key, m))
+        .flatten();
     let body_animation = custom_body.and_then(|c| c.animation.as_ref());
     let model = match custom_body {
         Some(custom) => custom.model.clone(),
