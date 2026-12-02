@@ -9,6 +9,14 @@ name: fork verify
 # same branches, so the result is evidence a reviewer can read instead of a wait.
 #
 # It changes nothing upstream: it only exists in this fork.
+#
+# Gate shape: two serialized jobs (build -> test) instead of one monolithic job. The previous
+# single job was killed by the runner (shutdown, exit 143) *after* the test binaries finished
+# compiling but *before* any test ran, throwing away the whole compile. Splitting the gate so
+# the compile lands in `build` and only the execution happens in `test` means an interrupted
+# test run never re-pays the compile, and a fork pull request always gets test evidence even
+# when the runner's wall-clock budget is tight. The commands are the upstream gate's commands,
+# split across the two jobs; nothing else changed.
 
 on:
   workflow_dispatch:
@@ -31,7 +39,7 @@ env:
   HORIZON_TELEMETRY_URL: "off"
   # GitHub's hosted runners are smaller than the mirror's Blacksmith pool. Limit rustc
   # parallelism and debuginfo so the workspace build does not exhaust memory or disk.
-  CARGO_BUILD_JOBS: "2"
+  # CARGO_BUILD_JOBS is per job below: the compile uses 2, the test run 1.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   # Keep line tables: the crash-report tests assert that their backtraces name crash.rs.
@@ -39,16 +47,24 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "1"
 
 jobs:
-  verify:
-    name: verify (${{ inputs.ref }})
+  build:
+    name: build (${{ inputs.ref }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
+    outputs:
+      # The real commit `inputs.ref` points at, resolved after checkout (github.sha is the
+      # tip of THIS workflow's branch, ci/fork-verify, which is not the ref under test).
+      sha: ${{ steps.ref.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
           filter: blob:none
+
+      - name: Resolve the real commit of the requested ref
+        id: ref
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install the Rust toolchain and the system headers the client links against
         run: |
@@ -82,8 +98,92 @@ jobs:
           cargo +stable fmt --all -- --check
           cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test Rust core and voxel kernel correctness
+      # Idempotence for a re-dispatch of the same ref: the exact key is restored first, so a
+      # second run of the same commit finds a fresh target tree and skips the compile (the
+      # `cache-hit` output gates the save below). No restore-keys fallback: a near-miss key
+      # would restore a foreign tree and pay a full recompile anyway, slower and more
+      # confusing than a clean miss.
+      - name: Restore the test binaries this ref already compiled
+        id: cache-test-binaries
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/fork-verify-target
+          key: horizon-fork-verify-${{ runner.os }}-cargo-test-${{ steps.ref.outputs.sha }}
+
+      - name: Compile the test binaries without running them
+        env:
+          # Under runner.temp, outside the checkout: the tree must survive a git operation in
+          # this job and be restorable as a single path in the `test` job.
+          CARGO_TARGET_DIR: ${{ runner.temp }}/fork-verify-target
+          # The compile is the only step that benefits from parallelism here.
+          CARGO_BUILD_JOBS: "2"
+        run: cargo +stable test --locked --workspace --lib --bins --tests --no-run
+
+      # Cache notes, documented deliberately:
+      #   * The save is idempotent: skipped when the restore above already hit the key, and
+      #     continue-on-error so a limit problem stays visible (red step, noted in the run
+      #     summary) WITHOUT stopping the gate: `test` then restores nothing, compiles from
+      #     scratch and still produces its evidence.
+      #   * GitHub caps a single cache entry at 10 GB and this fork's whole cache quota is
+      #     also 10 GB. The dev profile is already trimmed (CARGO_PROFILE_DEV_DEBUG=0, only
+      #     test line-tables kept) to fit hosted-runner disk; exceeding the cap surfaces as a
+      #     skipped-and-failed save step here, not as a red gate.
+      #   * A cache entry is published only here, with actions/cache/save, and consumed only
+      #     by the `test` job's restore. No upload-artifact and no other transport: artifacts
+      #     are billable and long-lived on a fork, a 10 GB test tree is not something to
+      #     publish twice.
+      #   * The key contains the REAL commit of inputs.ref (not github.sha), so a stale tree
+      #     can never be restored for a different revision, and the same ref re-dispatched
+      #     later reuses its entry instead of recompiling.
+      - name: Save the compiled target tree for the test job
+        if: steps.cache-test-binaries.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/fork-verify-target
+          key: horizon-fork-verify-${{ runner.os }}-cargo-test-${{ steps.ref.outputs.sha }}
+
+  test:
+    name: test (${{ inputs.ref }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    needs: build
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}/fork-verify-target
+      # Serialized on purpose: GitHub's hosted runners are small and the former failure mode
+      # was resource pressure, not correctness. The binaries are already built, so this job's
+      # cost is test execution (plus the doc-test compile below), not a workspace rebuild.
+      CARGO_BUILD_JOBS: "1"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Install the Rust toolchain and the client's system headers
         run: |
-          cargo +stable test --locked --workspace --lib --bins --tests --no-run
-          cargo +stable test --locked --workspace --lib --bins --tests
-          cargo +stable test --locked --workspace --doc
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev
+          # Same toolchain and components as the build job: the cached artifacts are only
+          # reused when rustc is byte-identical.
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      # Restores the exact tree the build job compiled for the same real commit. If the key
+      # misses (cache eviction, >10 GB save failure upstream, toolchain drift), cargo falls
+      # back to compiling here and the job still produces evidence, just slower.
+      - name: Restore the compiled target tree built by the build job
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/fork-verify-target
+          key: horizon-fork-verify-${{ runner.os }}-cargo-test-${{ needs.build.outputs.sha }}
+
+      - name: Test Rust core and voxel kernel correctness
+        run: cargo +stable test --locked --workspace --lib --bins --tests
+
+      - name: Doc tests
+        run: cargo +stable test --locked --workspace --doc
