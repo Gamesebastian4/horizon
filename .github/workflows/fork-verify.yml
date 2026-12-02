@@ -67,7 +67,10 @@ jobs:
           python3 tools/check_layers.py --base "$BASE"
           python3 tools/check_addresses.py --base "$BASE"
           python3 tools/hotspots/check_stand_ins.py
-          python3 -m unittest discover -s tests
+          # Upstream's test runner, with the repository identity its nightly test expects.
+          # This does not change any code or release behavior: it keeps a fork-only
+          # GITHUB_REPOSITORY difference from hiding the Rust gate.
+          GITHUB_REPOSITORY=horizon-rust/horizon python tools/ci/unittest_parallel.py
           cargo +stable run -p xtask -- mod-api
 
       - name: Export list budget (upstream baseline may already exceed it)
