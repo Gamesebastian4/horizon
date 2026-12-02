@@ -29,6 +29,12 @@ env:
   CARGO_TERM_COLOR: always
   # The upstream gate's own environment (ci.yml's env block).
   HORIZON_TELEMETRY_URL: "off"
+  # GitHub's hosted runners are smaller than the mirror's Blacksmith pool. Limit rustc
+  # parallelism and debuginfo so the workspace build does not exhaust memory or disk.
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   verify:
