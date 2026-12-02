@@ -3224,6 +3224,7 @@ pub(crate) mod tests {
                 &mut inventory,
                 0,
                 false,
+                None,
                 &items,
                 &mut stack
             ));
