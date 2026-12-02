@@ -149,10 +149,11 @@ jobs:
     timeout-minutes: 120
     needs: build
     env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/fork-verify-target
       # Serialized on purpose: GitHub's hosted runners are small and the former failure mode
       # was resource pressure, not correctness. The binaries are already built, so this job's
       # cost is test execution (plus the doc-test compile below), not a workspace rebuild.
+      # CARGO_TARGET_DIR cannot live here: the `runner` context is not available in job-level
+      # env, so it is set per step below, next to the commands that consume the cache.
       CARGO_BUILD_JOBS: "1"
       RUST_TEST_THREADS: "1"
     steps:
@@ -183,7 +184,11 @@ jobs:
           key: horizon-fork-verify-${{ runner.os }}-cargo-test-${{ needs.build.outputs.sha }}
 
       - name: Test Rust core and voxel kernel correctness
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/fork-verify-target
         run: cargo +stable test --locked --workspace --lib --bins --tests
 
       - name: Doc tests
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/fork-verify-target
         run: cargo +stable test --locked --workspace --doc
