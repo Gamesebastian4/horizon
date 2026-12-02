@@ -57,6 +57,18 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Tree, Python tests and mod API generation
+        run: |
+          BASE=$(git merge-base HEAD origin/main)
+          python3 tools/check_public_tree.py
+          python3 tools/ci/check_repository_hygiene.py
+          python3 tools/check_layers.py --base "$BASE"
+          python3 tools/check_addresses.py --base "$BASE"
+          python3 tools/hotspots/check_lists.py
+          python3 tools/hotspots/check_stand_ins.py
+          python3 -m unittest discover -s tests
+          cargo +stable run -p xtask -- mod-api
+
       - name: Check formatting and lint
         run: |
           cargo +stable fmt --all -- --check
