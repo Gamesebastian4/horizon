@@ -1,0 +1,63 @@
+name: fork verify
+
+# A copy of upstream's `checks` gate for the six mod-api pull requests, running on GitHub's own
+# runners instead of the mirror's Blacksmith pool (a paid service a fork cannot use).
+#
+# Upstream's own `checks` workflow cannot run on these pull requests: a workflow from an external
+# fork stays in `action_required` until a maintainer approves it, and the mirror has never had a
+# successful `checks` run. This workflow runs the same commands the upstream gate runs, on the
+# same branches, so the result is evidence a reviewer can read instead of a wait.
+#
+# It changes nothing upstream: it only exists in this fork.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to verify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-verify-${{ inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The upstream gate's own environment (ci.yml's env block).
+  HORIZON_TELEMETRY_URL: "off"
+
+jobs:
+  verify:
+    name: verify (${{ inputs.ref }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Install the Rust toolchain and the system headers the client links against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Check formatting and lint
+        run: |
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test Rust core and voxel kernel correctness
+        run: |
+          cargo +stable test --locked --workspace --lib --bins --tests --no-run
+          cargo +stable test --locked --workspace --lib --bins --tests
+          cargo +stable test --locked --workspace --doc
