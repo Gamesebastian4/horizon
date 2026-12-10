@@ -62,6 +62,11 @@ pub trait InteractionWorld {
     fn start_use(&mut self, held: bool);
     fn pick(&mut self);
     fn use_delay(&self) -> u32;
+    /// Inspect or replace the held-button state and use delay after queued clicks
+    /// have run and before the held-repeat phase.
+    fn held_repeat_input(&mut self, attack_down: bool, use_down: bool) -> (bool, bool) {
+        (attack_down, use_down)
+    }
     fn continue_attack(&mut self, down: bool);
 }
 
@@ -139,6 +144,7 @@ impl InteractionInput {
                 world.pick();
             }
         }
+        let (attack_down, use_down) = world.held_repeat_input(attack_down, use_down);
         if use_down && world.use_delay() == 0 && !world.using_item() {
             world.start_use(true);
         }

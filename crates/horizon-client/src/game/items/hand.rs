@@ -431,8 +431,6 @@ impl Game<'_> {
     pub(super) fn tick_local_hand(&mut self) -> Result<()> {
         if self.screen == Screen::Playing && self.title.is_none() && self.sleeping.is_none() {
             // Up to each queue's bound; the rest act on the next ticks.
-            let mut attack_clicks = self.attack_clicks.take_tick();
-            let mut use_clicks = self.use_clicks.take_tick();
             let mut clicks = std::mem::take(&mut self.clicks);
             // keyAttack.isDown(); playing implies the grabbed mouse here
             // (scripts under --control hold buttons without grabbing it).
@@ -449,8 +447,8 @@ impl Game<'_> {
                 miss_time: clicks.miss_time,
                 right_click_delay: clicks.right_click_delay,
                 use_delay: self.use_delay,
-                attack_clicks,
-                use_clicks,
+                attack_clicks: self.attack_clicks.count(),
+                use_clicks: self.use_clicks.count(),
                 attack_down: down,
                 use_down: self.mouse_held()[1] || self.right,
             };
@@ -460,13 +458,20 @@ impl Game<'_> {
                 vanilla,
                 input: &mut input,
             });
-            let input = input.unwrap_or(vanilla);
-            clicks.miss_time = input.miss_time;
-            clicks.right_click_delay = input.right_click_delay;
-            self.use_delay = input.use_delay;
-            attack_clicks = input.attack_clicks;
-            use_clicks = input.use_clicks;
-            down = input.attack_down;
+            if let Some(input) = input {
+                clicks.miss_time = input.miss_time;
+                clicks.right_click_delay = input.right_click_delay;
+                self.use_delay = input.use_delay;
+                if input.attack_clicks != vanilla.attack_clicks {
+                    self.attack_clicks.set_count(input.attack_clicks);
+                }
+                if input.use_clicks != vanilla.use_clicks {
+                    self.use_clicks.set_count(input.use_clicks);
+                }
+                down = input.attack_down;
+            }
+            let attack_clicks = self.attack_clicks.take_tick();
+            let use_clicks = self.use_clicks.take_tick();
             let mut world = GameHands {
                 game: self,
                 error: None,

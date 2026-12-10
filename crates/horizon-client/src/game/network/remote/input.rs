@@ -38,35 +38,20 @@ impl Game<'_> {
         }
         // The remote client's handleKeybinds path (integrated and dedicated
         // servers): offer the same replaceable click input as the local hand.
-        let (attack, use_item) = (
-            self.mouse_held()[0] || self.left,
-            self.mouse_held()[1] || self.right,
-        );
+        // `use_item` stays bound to `key.use` (`self.right`, which includes
+        // agent and pad holds) rather than raw `mouse_held()[1]`, so a
+        // rebound right mouse button does not trigger `use_down`.
+        let (attack, use_item) = (self.mouse_held()[0] || self.left, self.right);
         let [attack_clicks, use_clicks, _] = input.queued();
-        let vanilla = mod_api::ClickInput {
-            miss_time: self.clicks.miss_time,
-            right_click_delay: self.clicks.right_click_delay,
-            use_delay: self.use_delay,
-            attack_clicks,
-            use_clicks,
-            attack_down: attack,
-            use_down: use_item,
-        };
-        let mut replacement = None;
-        self.native_client_click_input(mod_api::__private::ClientClickInputCall {
-            held_repeat: false,
-            vanilla,
-            input: &mut replacement,
-        });
-        let adjusted = replacement.unwrap_or(vanilla);
-        if replacement.is_some() {
-            self.clicks.miss_time = adjusted.miss_time;
-            self.clicks.right_click_delay = adjusted.right_click_delay;
-            self.use_delay = adjusted.use_delay;
+        let adjusted =
+            self.apply_remote_click_input(false, [attack_clicks, use_clicks], attack, use_item);
+        if adjusted.attack_clicks != attack_clicks {
             input.set_queued(
                 horizon_client::interaction_input::Button::Attack,
                 adjusted.attack_clicks,
             );
+        }
+        if adjusted.use_clicks != use_clicks {
             input.set_queued(
                 horizon_client::interaction_input::Button::Use,
                 adjusted.use_clicks,
@@ -86,6 +71,59 @@ impl Game<'_> {
             input.merge_queued(std::mem::take(&mut r.input));
             r.input = input;
         }
+    }
+
+    /// Dispatches `client_click_input` for the remote client (`held_repeat`
+    /// `false` before queued clicks, `true` before held repeats) and syncs
+    /// `right_click_delay` into `use_delay` so mods control remote repeats.
+    fn apply_remote_click_input(
+        &mut self,
+        held_repeat: bool,
+        queued: [u32; 2],
+        attack_down: bool,
+        use_down: bool,
+    ) -> mod_api::ClickInput {
+        let right_click_delay = i32::try_from(self.use_delay).unwrap_or(i32::MAX);
+        let vanilla = mod_api::ClickInput {
+            miss_time: self.clicks.miss_time,
+            right_click_delay,
+            use_delay: self.use_delay,
+            attack_clicks: queued[0],
+            use_clicks: queued[1],
+            attack_down,
+            use_down,
+        };
+        let mut replacement = None;
+        self.native_client_click_input(mod_api::__private::ClientClickInputCall {
+            held_repeat,
+            vanilla,
+            input: &mut replacement,
+        });
+        let Some(adjusted) = replacement else {
+            return vanilla;
+        };
+        self.clicks.miss_time = adjusted.miss_time;
+        let effective_use_delay = if adjusted.use_delay != vanilla.use_delay {
+            adjusted.use_delay
+        } else if adjusted.right_click_delay != vanilla.right_click_delay {
+            u32::try_from(adjusted.right_click_delay.max(0)).unwrap_or(u32::MAX)
+        } else {
+            adjusted.use_delay
+        };
+        self.use_delay = effective_use_delay;
+        self.clicks.right_click_delay = i32::try_from(effective_use_delay).unwrap_or(i32::MAX);
+        adjusted
+    }
+
+    /// Second `client_click_input` phase (`held_repeat = true`) on a connected
+    /// client, after queued clicks and before held use/attack repeats.
+    pub(super) fn remote_held_repeat_click_input(
+        &mut self,
+        attack_down: bool,
+        use_down: bool,
+    ) -> (bool, bool) {
+        let adjusted = self.apply_remote_click_input(true, [0, 0], attack_down, use_down);
+        (adjusted.attack_down, adjusted.use_down)
     }
 
     /// `MultiPlayerGameMode.ensureHasSentCarriedItem`: the server hears of a
