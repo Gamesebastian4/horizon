@@ -2,7 +2,7 @@
 //! client mod asks for through typed helpers (`ClientHost::send_use_item_on`,
 //! `ClientHost::send_spectator_teleport`).
 
-use super::{Game, remote::Remote};
+use super::{Game, Screen, remote::Remote};
 #[cfg(test)]
 use mod_api::prelude::*;
 use horizon_protocol::packets::play::{self, Serverbound as S};
@@ -333,6 +333,16 @@ impl Game<'_> {
         self.armor[1].clone()
     }
 
+    /// True when the plain inventory screen is the open menu, so a chest armor slot (501) is one
+    /// of its slots. `menu_slot_index`/`remote_menu_type` are `pub(super)` in
+    /// `game::network::remote` and not visible from `game::modding`; `screen_menu` and
+    /// `native_client_menu_name` are kimi's helpers and out of scope for this WorldOnly API, so
+    /// the criterion stays minimal: inventory screen open with no station. The remote case is not
+    /// distinguished because `remote_menu_type()` is not visible here.
+    fn plain_inventory_open(&self) -> bool {
+        self.screen == Screen::Inventory && self.station.is_none()
+    }
+
     /// Swap the local player's chest armor (container slot 501) with an inventory slot `slot`
     /// (0..36) using pickup clicks, as a player dragging the chest armor would. True when the
     /// swap was made (the chest armor stack changed); false, with nothing changed, outside a
@@ -349,18 +359,7 @@ impl Game<'_> {
             return false;
         }
         let s = usize::from(slot);
-        // Precondition: both the inventory slot and the chest armor slot (501) must be
-        // clickable in the current menu, using the same mapping the click path (tweak_click)
-        // uses. A non-inventory menu maps container slot 501 to nothing.
-        let Some(menu) = self.screen_menu() else {
-            return false;
-        };
-        let Some(name) = self.native_client_menu_name(menu) else {
-            return false;
-        };
-        if self.menu_slot_index(&name, s).is_none()
-            || self.menu_slot_index(&name, 501).is_none()
-        {
+        if !self.plain_inventory_open() {
             return false;
         }
         let before = self.armor[1].clone();
