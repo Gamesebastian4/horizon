@@ -7,9 +7,13 @@ pub trait Hooks {
     /// `use_delay`), the clicks queued this tick (`attack_clicks`, `use_clicks`)
     /// and the held buttons (`attack_down`, `use_down`).
     ///
-    /// `held_repeat = false` controls the queued-click phase (`attack_clicks`,
-    /// `use_clicks`), and `held_repeat = true` controls the held use/attack
-    /// repeat phase (`use_down`, `attack_down`) within the same client tick.
+    /// `held_repeat = false` is the queued-click phase: `attack_clicks` and
+    /// `use_clicks` (clamped to the queue bounds) are consumed there, and the
+    /// held attack button (`attack_down`) is consumed there on the local
+    /// path. `held_repeat = true` is the held-repeat phase later in the same
+    /// client tick (the click counts are reported as 0): `use_down` and the
+    /// delays are consumed there, and `attack_down` is consumed there on the
+    /// connected-client path, where it drives the continued attack.
     /// `right_click_delay` and `use_delay` are kept synchronized: changing
     /// either one updates both (with `use_delay` taking precedence if both
     /// differ from `vanilla`). Return `Some` to replace the whole input or
