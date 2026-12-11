@@ -16,7 +16,7 @@ impl Hand {
 /// The local player's attack/use input for one client tick
 /// (`client_click_input`): what the engine is about to consume, replaceable
 /// by a native mod.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 // exhaustive: the game builds it with a literal; mods read it and may build a replacement
 #[derive(horizon_mod_api_macros::Wire)]
 pub struct ClickInput {
