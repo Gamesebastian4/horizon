@@ -1128,6 +1128,8 @@ pub(super) mod tests {
 
     /// `swap_chest_armor` refuses outside an inventory menu: with no container open it returns
     /// false and changes neither the chest armor nor the carried stack.
+    /// Ignored in unit tests: `with_client_game` needs `HORIZON_TEST_RESOURCES` (daily job only).
+    #[ignore = "daily"]
     #[test]
     fn swap_chest_armor_refuses_without_inventory_menu() {
         use horizon_client::items::ItemStack;
