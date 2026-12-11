@@ -2378,12 +2378,10 @@ pub(crate) fn inventory_add(
                 empty.count = 0;
                 empty
             });
-            let add = stack
-                .count
-                .min(
-                    item_max_stack(context, items, if cell.count == 0 { stack } else { cell })
-                        .saturating_sub(cell.count),
-                );
+            let add = stack.count.min(
+                item_max_stack(context, items, if cell.count == 0 { stack } else { cell })
+                    .saturating_sub(cell.count),
+            );
             cell.count += add;
             stack.count -= add;
         }
