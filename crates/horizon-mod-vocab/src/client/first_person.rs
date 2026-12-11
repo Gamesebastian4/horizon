@@ -23,8 +23,11 @@ pub struct ClickInput {
     /// `Clicks::miss_time`: ticks the attack stays idle after a miss (`missTime`).
     pub miss_time: i32,
     /// `Clicks::right_click_delay`: ticks until a held use key acts again (`rightClickDelay`).
+    /// Synchronized with `use_delay` when replaced by `client_click_input`.
     pub right_click_delay: i32,
     /// `Game::use_delay`: ticks until the held use button uses again.
+    /// Synchronized with `right_click_delay` when replaced by `client_click_input`
+    /// (takes precedence if both are changed).
     pub use_delay: u32,
     /// Attack clicks queued for this tick (`keyAttack` presses).
     pub attack_clicks: u32,

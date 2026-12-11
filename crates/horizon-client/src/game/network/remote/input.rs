@@ -38,10 +38,11 @@ impl Game<'_> {
         }
         // The remote client's handleKeybinds path (integrated and dedicated
         // servers): offer the same replaceable click input as the local hand.
-        // `use_item` stays bound to `key.use` (`self.right`, which includes
-        // agent and pad holds) rather than raw `mouse_held()[1]`, so a
-        // rebound right mouse button does not trigger `use_down`.
-        let (attack, use_item) = (self.mouse_held()[0] || self.left, self.right);
+        // `attack` and `use_item` stay bound to `key.attack` / `key.use`
+        // (`self.left` / `self.right`, which include agent and pad holds)
+        // rather than raw `mouse_held()`, so rebound mouse buttons do not
+        // trigger `attack_down` or `use_down`.
+        let (attack, use_item) = (self.left, self.right);
         let [attack_clicks, use_clicks, _] = input.queued();
         let adjusted =
             self.apply_remote_click_input(false, [attack_clicks, use_clicks], attack, use_item);
@@ -102,16 +103,11 @@ impl Game<'_> {
         let Some(adjusted) = replacement else {
             return vanilla;
         };
-        self.clicks.miss_time = adjusted.miss_time;
-        let effective_use_delay = if adjusted.use_delay != vanilla.use_delay {
-            adjusted.use_delay
-        } else if adjusted.right_click_delay != vanilla.right_click_delay {
-            u32::try_from(adjusted.right_click_delay.max(0)).unwrap_or(u32::MAX)
-        } else {
-            adjusted.use_delay
-        };
-        self.use_delay = effective_use_delay;
-        self.clicks.right_click_delay = i32::try_from(effective_use_delay).unwrap_or(i32::MAX);
+        let (miss_time, use_delay, right_click_delay) =
+            crate::game::resolve_click_delays(vanilla, adjusted);
+        self.clicks.miss_time = miss_time;
+        self.use_delay = use_delay;
+        self.clicks.right_click_delay = right_click_delay;
         adjusted
     }
 

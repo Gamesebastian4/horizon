@@ -434,15 +434,16 @@ impl Game<'_> {
             let mut clicks = std::mem::take(&mut self.clicks);
             // keyAttack.isDown(); playing implies the grabbed mouse here
             // (scripts under --control hold buttons without grabbing it).
-            let mut down = self.mouse_held()[0] || self.left;
+            let mut down = self.left;
             let ticks = self.clicks.destroying.ticks;
             // Minecraft.hitResult is picked once per tick, before the number
             // keys: a creative break does not move the use that follows it
             // past the broken block.
             self.pick_tick_targets();
             // A native mod may inspect or replace this tick's click input
-            // (delays, queued clicks, held buttons) before it is consumed;
-            // `use_down` is applied at the held repeat in `Game::tick`.
+            // (delays, queued clicks, held attack button) before it is consumed;
+            // held use repeats are handled in phase 2 (`held_repeat = true`)
+            // in `Game::tick`.
             let vanilla = mod_api::ClickInput {
                 miss_time: clicks.miss_time,
                 right_click_delay: clicks.right_click_delay,
@@ -450,7 +451,7 @@ impl Game<'_> {
                 attack_clicks: self.attack_clicks.count(),
                 use_clicks: self.use_clicks.count(),
                 attack_down: down,
-                use_down: self.mouse_held()[1] || self.right,
+                use_down: self.right,
             };
             let mut input = None;
             self.native_client_click_input(mod_api::__private::ClientClickInputCall {
@@ -459,9 +460,11 @@ impl Game<'_> {
                 input: &mut input,
             });
             if let Some(input) = input {
-                clicks.miss_time = input.miss_time;
-                clicks.right_click_delay = input.right_click_delay;
-                self.use_delay = input.use_delay;
+                let (miss_time, use_delay, right_click_delay) =
+                    crate::game::resolve_click_delays(vanilla, input);
+                clicks.miss_time = miss_time;
+                self.use_delay = use_delay;
+                clicks.right_click_delay = right_click_delay;
                 if input.attack_clicks != vanilla.attack_clicks {
                     self.attack_clicks.set_count(input.attack_clicks);
                 }

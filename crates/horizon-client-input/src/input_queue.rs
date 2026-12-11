@@ -182,4 +182,19 @@ mod tests {
         huge.press();
         assert_eq!(huge.count(), u32::MAX);
     }
+
+    #[test]
+    fn set_count_clamps_to_max_and_preserves_counts_within_bound() {
+        let mut clicks = ClickQueue::new(SMALL);
+        clicks.set_count(5);
+        assert_eq!(clicks.count(), 5);
+        assert!(!clicks.refused);
+
+        clicks.set_count(100);
+        assert_eq!(clicks.count(), 8);
+        assert!(clicks.refused);
+
+        clicks.set_count(0);
+        assert_eq!(clicks.count(), 0);
+    }
 }
