@@ -6,6 +6,10 @@ pub trait Hooks {
     /// `SetStructureBlock` packet; it starts as the vanilla limit (48) and a
     /// replace listener can override it. Server-side.
     ///
+    /// Values returned below `1` are clamped to the minimum `1` (`.max(1)`).
+    /// Because `SetStructureBlock` reads `offset` as `i8`, the effective
+    /// maximum is `127` (`i8::MAX`).
+    ///
     /// Corner-based (`ScanArea`) structure size detection is NOT bounded by this
     /// hook.
     #[hook(
