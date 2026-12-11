@@ -2203,8 +2203,9 @@ impl Game<'_> {
     /// A sculk pulse may have its length overridden by a native mod.
     /// `kind` is one of `"sensor_active"`, `"catalyst_bloom"` or `"shrieker"`.
     /// `default_ticks` is the vanilla duration. A listener writes the replacement
-    /// into `ticks`; the engine uses `ticks.unwrap_or(default_ticks)`, so an
-    /// unmodified game keeps vanilla behaviour. Server-side.
+    /// into `ticks`; the engine uses `ticks` clamped to 1..=200, or
+    /// `default_ticks` when unset, so an unmodified game keeps vanilla behaviour.
+    /// Server-side.
     pub(in crate::game) fn native_sculk_pulse_length(
         &mut self,
         kind: &str,

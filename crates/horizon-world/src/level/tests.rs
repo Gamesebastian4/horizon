@@ -3247,6 +3247,21 @@ fn catalyst_bloom_lasts_eight_ticks() {
 }
 
 #[test]
+fn a_supplied_pulse_length_replaces_the_vanilla_one() {
+    let mut w = world!();
+    let pos = BlockPos::new(0, 1, 0);
+    let catalyst = w.id("sculk_catalyst", &[]);
+    w.set(pos, catalyst);
+    w.f.behaviours
+        .sculk_catalyst_bloom(&mut w.level, &mut w.ticks, pos, Some(2));
+    assert_eq!(w.prop(pos, "bloom"), "true");
+    w.tick();
+    assert_eq!(w.prop(pos, "bloom"), "true");
+    w.tick();
+    assert_eq!(w.prop(pos, "bloom"), "false");
+}
+
+#[test]
 fn placing_and_breaking_report_the_affected_state() {
     let mut w = world!();
     w.floor(0, 4, "stone");
