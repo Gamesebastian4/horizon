@@ -2316,8 +2316,9 @@ pub fn item_max_stack(context: Option<&LoopContext>, items: &Items, stack: &Item
     let mut max = patched.unwrap_or_else(|| items.get(&stack.item).map_or(64, |i| i.max_stack));
     if let Some(context) = context {
         crate::native_client_hooks::max_stack_size(context, stack, &mut max);
+        max = max.clamp(1, 99);
     }
-    max.clamp(1, 99)
+    max
 }
 
 /// Whether a stack can merge in the player's inventory.
@@ -2379,7 +2380,10 @@ pub(crate) fn inventory_add(
             });
             let add = stack
                 .count
-                .min(item_max_stack(context, items, cell).saturating_sub(cell.count));
+                .min(
+                    item_max_stack(context, items, if cell.count == 0 { stack } else { cell })
+                        .saturating_sub(cell.count),
+                );
             cell.count += add;
             stack.count -= add;
         }
