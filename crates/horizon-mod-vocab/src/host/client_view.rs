@@ -137,6 +137,50 @@ pub trait ClientViewClientHost {
     /// `NotFinite`, changing nothing, for a NaN or infinite value; `NoWorld` outside a client world.
     #[access(WorldOnly)]
     fn set_local_rotation(&mut self, yaw: f32, pitch: f32) -> Result<(), LocalRotationError>;
+    /// The local player's view as yaw and pitch (degrees), in the same form
+    /// [`Self::set_local_rotation`] stores: yaw unwrapped (the server wraps it) and pitch
+    /// clamped to -90..90. It is the look the last tick sent, so it answers for a view a
+    /// mod set, one set by the mouse and one the server teleported alike. None outside a
+    /// client world; it sends nothing.
+    #[access(WorldOnly)]
+    fn local_rotation(&self) -> Option<[f32; 2]>;
+    /// Side: client.
+    /// The local player's selected hotbar slot (`Inventory.getSelectedSlot`), 0 to 8, the one
+    /// `ClientHost::select_hotbar_slot` chooses. None outside a logged-in client world. It reads
+    /// this window's player, sends no packet.
+    #[access(ClientSetup)]
+    fn local_selected_slot(&self) -> Option<u8>;
+    /// Side: client.
+    /// The local player's 36 main inventory slots (`Inventory.getItems`), hotbar first (0 to 8),
+    /// the off hand, armor, the crafting grid and the cursor excluded; each slot `None` when it is
+    /// empty. This is the client's own copy, as the hotbar and the inventory screen draw it, not
+    /// the server's. None outside a logged-in client world. It sends no packet.
+    #[access(ClientSetup)]
+    fn local_inventory(&self) -> Option<Vec<Option<ItemStack>>>;
+    /// Side: client.
+    /// Whether the local player glides with an elytra (`Player.isFallFlying`): the shared
+    /// fall-flying flag, which the server owns and syncs back. False outside a logged-in client
+    /// world; it reads this window's player and sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_fall_flying(&self) -> bool;
+    /// Side: client.
+    /// Whether the local player swims (`Player.isSwimming`): the swimming state the game keeps
+    /// for the player's body, which the pose follows. False outside a logged-in client world; it
+    /// reads this window's player and sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_swimming(&self) -> bool;
+    /// Side: client.
+    /// Whether the local player flies (`Abilities.flying`): creative flight, which the player's
+    /// abilities carry. False outside a logged-in client world; it reads this window's player and
+    /// sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_flying(&self) -> bool;
+    /// Side: client.
+    /// Whether the local player stands on the ground (`Entity.onGround`): the last move's own
+    /// answer, as the game's movement writes it. False outside a logged-in client world; it reads
+    /// this window's player and sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_on_ground(&self) -> bool;
     /// Side: client.
     /// The entity the view follows (`Minecraft.getCameraEntity`): the entity a server attached
     /// the camera to, else the local player. None outside a client world.
@@ -238,4 +282,42 @@ pub trait ClientViewClientHost {
     /// not change server reach checks or attack cooldowns. None clears an entity override.
     #[access(WorldOnly)]
     fn set_targeting(&self, targeting: ClientTargeting) -> bool;
+    /// Side: client.
+    /// Uses the local player's held item on the block at `pos` (`MultiPlayerGameMode
+    /// .performUseItemOn`), as a right click on that block does: the server gets the
+    /// `ServerboundUseItemOnPacket` for the hand (`offhand` for the off hand, the main hand
+    /// otherwise), the block `pos`, the face clamped to 0..=5, the cursor at the centre of the
+    /// block, not inside the block, and sequence 0. Nothing is predicted on this client: the
+    /// block's use, a placement and the arm swing follow the server's answer, as they do for a
+    /// click whose block the game cannot predict. True when the packet was queued for the
+    /// server; false, sending nothing, outside a logged-in client world or when a mod's
+    /// `client_packet_send` cancels it.
+    #[access(WorldOnly)]
+    fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool;
+    /// Side: client.
+    /// Asks the server to move the camera to the player `uuid` names, as the high and low
+    /// halves of its UUID (`ServerboundTeleportToEntityPacket`), the way the spectator menu's
+    /// Teleport to Player does: a spectator's request, which the server answers by attaching
+    /// the camera to that player. True when the packet was queued for the server; false,
+    /// sending nothing, outside a logged-in client world or when a mod's
+    /// `client_packet_send` cancels it.
+    #[access(WorldOnly)]
+    fn send_spectator_teleport(&mut self, uuid: [u64; 2]) -> bool;
+    /// Side: client.
+    /// Swaps the local player's main inventory slots `slot_a` and `slot_b`
+    /// ([`Self::local_inventory`]'s order: the hotbar 0 to 8 first, then the
+    /// backpack 9 to 35), so a mod moves a stack between the backpack and the
+    /// hotbar the way a player moves it. True when the swap was made; false, with
+    /// nothing changed, outside a logged-in client world, for a slot outside
+    /// 0..36, for the same slot twice, for a spectator (its number keys open the
+    /// spectator menu) or while the hand holds a stack (the clicks need it empty).
+    /// The inventory is the server's: the swap goes as the clicks a player makes
+    /// on it, one SWAP click with the hotbar key `slot_b` held over `slot_a` when
+    /// that is a hotbar slot, and the left clicks that carry what `slot_a` held
+    /// over to `slot_b` otherwise. They are predicted on this client
+    /// ([`Self::local_inventory`] answers the swap at once) and each one goes out
+    /// as a `ContainerClick`, so the server ends with the inventory this client
+    /// draws.
+    #[access(WorldOnly)]
+    fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool;
 }

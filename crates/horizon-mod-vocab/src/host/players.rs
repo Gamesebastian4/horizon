@@ -324,6 +324,20 @@ pub trait PlayersClientHost {
     /// from `player_tick_pre`). A spectator or no local player is left alone.
     #[access(WorldOnly)]
     fn set_local_player_on_ground(&mut self, on_ground: bool);
+    /// Side: client. Only available when the local PR hooks (`horizon_local_pr_hooks`) are
+    /// active; without them the mod falls back to vanilla behavior.
+    /// The local player's chest armor stack (armor slot 1, container slot 501), `None` when
+    /// there is no logged-in client world or no local player.
+    #[access(ClientSetup)]
+    fn local_chest_armor(&self) -> Option<ItemStack>;
+    /// Side: client. Only available when the local PR hooks (`horizon_local_pr_hooks`) are
+    /// active; without them the mod falls back to vanilla behavior.
+    /// Swap the local player's chest armor (container slot 501) with an inventory slot
+    /// `slot` (0..36) using pickup clicks, as a player dragging the chest armor would. True
+    /// when the swap was made; false, with nothing changed, outside a logged-in client world,
+    /// for a slot past the 36, for a spectator or while the hand holds a stack.
+    #[access(WorldOnly)]
+    fn swap_chest_armor(&mut self, slot: u8) -> bool;
 }
 /// The handles' reads of the `players` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
