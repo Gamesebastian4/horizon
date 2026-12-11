@@ -78,8 +78,8 @@ pub(crate) fn can_fit_inside_container_items(
     }
 }
 
-/// Ask the parts of `stack`'s item for the maximum stack size. With no part on the item,
-/// nothing is converted and `max_stack` keeps its answer.
+/// Ask the global `item_stack_max_stack_size` listeners for the maximum stack size of
+/// `stack`. With no listener, nothing is converted and `max_stack` keeps its answer.
 pub(crate) fn max_stack_size(context: &LoopContext, stack: &ItemStack, max_stack: &mut u32) {
     if !mod_api::__private::listened(mod_api::HookId::ItemStackMaxStackSize) {
         return;
