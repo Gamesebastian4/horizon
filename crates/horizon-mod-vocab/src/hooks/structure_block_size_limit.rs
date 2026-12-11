@@ -3,8 +3,9 @@
 pub trait Hooks {
     /// Maximum `offset`/`size` limit for `SetStructureBlock` packet operations.
     /// The returned `limit` bounds only the `offset` and `size` fields of the
-    /// `SetStructureBlock` packet; it starts as the vanilla limit (48) and a
-    /// replace listener can override it. Server-side.
+    /// `SetStructureBlock` packet; the vanilla limit (48) is the default,
+    /// `limit` starts unset and a replace listener can set the override.
+    /// Server-side.
     ///
     /// Values returned below `1` are clamped to the minimum `1` (`.max(1)`).
     /// Because `SetStructureBlock` reads `offset` as `i8`, the effective

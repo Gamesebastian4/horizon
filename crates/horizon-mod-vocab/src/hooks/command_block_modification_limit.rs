@@ -2,8 +2,9 @@
 
 pub trait Hooks {
     /// Maximum block modification limit for `/fill`, `/clone`, and `/fillbiome`.
-    /// `limit` starts as the vanilla `MAX_BLOCK_MODIFICATIONS` game rule value;
-    /// a replace listener can override it. Server-side.
+    /// The vanilla `MAX_BLOCK_MODIFICATIONS` game rule value is the default;
+    /// `limit` starts unset and a replace listener can set the override.
+    /// Server-side.
     ///
     /// Values returned below `1` are clamped to the minimum `1` (`.max(1)`).
     #[hook(
