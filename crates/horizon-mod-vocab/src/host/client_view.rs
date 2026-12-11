@@ -139,9 +139,9 @@ pub trait ClientViewClientHost {
     fn set_local_rotation(&mut self, yaw: f32, pitch: f32) -> Result<(), LocalRotationError>;
     /// The local player's view as yaw and pitch (degrees), in the same form
     /// [`Self::set_local_rotation`] stores: yaw unwrapped (the server wraps it) and pitch
-    /// clamped to -90..90. It is the look the last tick sent, so it answers for a view a
-    /// mod set, one set by the mouse and one the server teleported alike. None outside a
-    /// client world; it sends nothing.
+    /// clamped to -90..90. This is the client's current live view angles: a mod set, one set by
+    /// the mouse each frame and one the server teleported alike all read back here. None outside
+    /// a client world; it sends nothing.
     #[access(WorldOnly)]
     fn local_rotation(&self) -> Option<[f32; 2]>;
     /// Side: client.

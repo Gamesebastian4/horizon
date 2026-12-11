@@ -26,7 +26,7 @@ impl Game<'_> {
                 .as_ref()
                 .map(|server| server.world_name.clone()),
             address: (remote.session.address != "local")
-                .then(|| horizon_client::net::shown_address(&remote.session.address)),
+                .then_some(horizon_client::net::shown_address(&remote.session.address)),
             integrated_local: self.integrated.is_some(),
             save_folder: self
                 .integrated
@@ -54,7 +54,7 @@ impl Game<'_> {
     /// None outside a logged-in client world or before it arrives.
     pub(super) fn native_client_server_brand(&self) -> Option<String> {
         let remote = self.native_session()?;
-        remote.brand_received.then(|| remote.brand.clone())
+        remote.brand_received.then_some(remote.brand.clone())
     }
 
     /// The player list as the Tab overlay draws it ([`tab_list`]); None outside a logged-in
@@ -277,7 +277,7 @@ impl Game<'_> {
     /// logged-in client world. It reads this window's own selection and sends nothing.
     pub(in crate::game) fn local_selected_slot(&self) -> Option<u8> {
         self.native_session()?;
-        (self.selected <= 8).then(|| self.selected as u8)
+        (self.selected <= 8).then_some(self.selected as u8)
     }
 
     /// The local player's 36 main inventory slots (`Inventory.getItems`), hotbar first, each
@@ -329,16 +329,17 @@ impl Game<'_> {
     /// local player; None outside a logged-in client world. It reads this window's own copy and
     /// sends nothing.
     pub(in crate::game) fn local_chest_armor(&self) -> Option<horizon_client::items::ItemStack> {
-        if self.native_session().is_none() {
-            return None;
-        }
+        self.native_session()?;
         self.armor[1].clone()
     }
 
     /// Swap the local player's chest armor (container slot 501) with an inventory slot `slot`
     /// (0..36) using pickup clicks, as a player dragging the chest armor would. True when the
-    /// swap was made; false, with nothing changed, outside a logged-in client world, for a slot
-    /// past the 36, for a spectator or while the hand holds a stack.
+    /// swap was made (the chest armor stack changed); false, with nothing changed, outside a
+    /// logged-in client world, for a slot past the 36, for a spectator, while the hand holds a
+    /// stack, or when no inventory menu is open (chest armor slot 501 is not clickable in
+    /// chests, crafting tables, etc.). Both slots are checked against the same menu mapping the
+    /// click path uses before the first click, so there is no cursor drift.
     pub(in crate::game) fn swap_chest_armor(&mut self, slot: u8) -> bool {
         if self.native_session().is_none()
             || usize::from(slot) >= self.inventory.len()
@@ -348,10 +349,26 @@ impl Game<'_> {
             return false;
         }
         let s = usize::from(slot);
-        self.tweak_click(s, 0, horizon_client::menu::Input::Pickup)
+        // Precondition: both the inventory slot and the chest armor slot (501) must be
+        // clickable in the current menu, using the same mapping the click path (tweak_click)
+        // uses. A non-inventory menu maps container slot 501 to nothing.
+        let Some(menu) = self.screen_menu() else {
+            return false;
+        };
+        let Some(name) = self.native_client_menu_name(menu) else {
+            return false;
+        };
+        if self.menu_slot_index(&name, s).is_none()
+            || self.menu_slot_index(&name, 501).is_none()
+        {
+            return false;
+        }
+        let before = self.armor[1].clone();
+        let swapped = self.tweak_click(s, 0, horizon_client::menu::Input::Pickup)
             && self.tweak_click(501, 0, horizon_client::menu::Input::Pickup)
             && (self.carried.is_none()
-                || self.tweak_click(s, 0, horizon_client::menu::Input::Pickup))
+                || self.tweak_click(s, 0, horizon_client::menu::Input::Pickup));
+        swapped && self.armor[1] != before
     }
 
     /// The local player's fall-flying flag (`Player.isFallFlying`), the glide the server syncs;
@@ -440,11 +457,14 @@ impl Game<'_> {
     /// clamped face, the cursor at the centre of the block, not inside the block, and
     /// sequence 0; nothing is predicted on this client. True when `send_play` queued it:
     /// false, sending nothing, with no logged-in client world or when a mod's
-    /// `client_packet_send` cancels it.
+    /// `client_packet_send` cancels it. The carried (selected hotbar slot) item is flushed
+    /// first, as vanilla's `ensureHasSentCarriedItem` does, so a `select_hotbar_slot`
+    /// immediately before this call is seen by the server.
     pub(super) fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool {
         if self.native_session().is_none() {
             return false;
         }
+        self.remote_send_carried();
         let face = i32::from(face.min(5));
         let hand = i32::from(offhand);
         self.send_play(S::UseItemOn(play::UseItemOn {
@@ -1104,6 +1124,28 @@ pub(super) mod tests {
             assert_eq!(current.ambient_mood(game), None);
             game.remote = None;
             assert_eq!(current.block_breaking(game), None);
+        });
+    }
+
+    /// `swap_chest_armor` refuses outside an inventory menu: with no container open it returns
+    /// false and changes neither the chest armor nor the carried stack.
+    #[test]
+    fn swap_chest_armor_refuses_without_inventory_menu() {
+        use horizon_client::items::ItemStack;
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            let stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
+                item: "minecraft:diamond_chestplate".into(),
+                count: 1,
+                damage: 0,
+                extra: None,
+            };
+            game.armor[1] = Some(stack.clone());
+            let carried_before = game.carried.clone();
+            assert!(!game.swap_chest_armor(0), "no inventory menu: refuses");
+            assert_eq!(game.armor[1], Some(stack), "chest armor unchanged");
+            assert_eq!(game.carried, carried_before, "carried unchanged");
         });
     }
 }
