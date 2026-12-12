@@ -344,7 +344,7 @@ pub trait PlayersClientHost {
     /// clamped to -90..90. This is the client's current live view angles: a mod set, one set by
     /// the mouse each frame and one the server teleported alike all read back here. None outside
     /// a client world; it sends nothing.
-    #[access(WorldOnly)]
+    #[access(ClientSetup)]
     fn local_rotation(&self) -> Option<[f32; 2]>;
     /// Side: client.
     /// The local player's selected hotbar slot (`Inventory.getSelectedSlot`), 0 to 8, the one

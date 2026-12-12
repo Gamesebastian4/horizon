@@ -333,14 +333,29 @@ impl Game<'_> {
         self.armor[1].clone()
     }
 
-    /// True when the plain inventory screen is the open menu, so a chest armor slot (501) is one
-    /// of its slots. `menu_slot_index`/`remote_menu_type` are `pub(super)` in
-    /// `game::network::remote` and not visible from `game::modding`; `screen_menu` and
-    /// `native_client_menu_name` are kimi's helpers and out of scope for this WorldOnly API, so
-    /// the criterion stays minimal: inventory screen open with no station. The remote case is not
-    /// distinguished because `remote_menu_type()` is not visible here.
-    fn plain_inventory_open(&self) -> bool {
-        self.screen == Screen::Inventory && self.station.is_none()
+    /// True when the open screen's menu maps both the given inventory slot `s`
+    /// and the chest armor slot (501). `screen == Screen::Inventory` alone is
+    /// not enough: chest-like containers also open on `Screen::Inventory` but
+    /// use `container` (not `station`), and slot 501 is not one of their slots.
+    /// For a remote server the menu name comes from `remote_menu_type()`;
+    /// locally a plain inventory screen is the `"inventory"` menu, and with a
+    /// container open we cannot name the local container menu from this module
+    /// so we refuse rather than guess the name.
+    fn click_menu_name(&self, s: usize) -> Option<&str> {
+        let name = if self.remote.is_some() {
+            self.remote_menu_type()
+        } else if self.screen == Screen::Inventory
+            && self.station.is_none()
+            && self.container.is_none()
+        {
+            Some("inventory")
+        } else {
+            None
+        };
+        name.filter(|name| {
+            Self::menu_slot_index(name, s).is_some()
+                && Self::menu_slot_index(name, 501).is_some()
+        })
     }
 
     /// Swap the local player's chest armor (container slot 501) with an inventory slot `slot`
@@ -359,9 +374,9 @@ impl Game<'_> {
             return false;
         }
         let s = usize::from(slot);
-        if !self.plain_inventory_open() {
+        let Some(_) = self.click_menu_name(s) else {
             return false;
-        }
+        };
         let before = self.armor[1].clone();
         let swapped = self.tweak_click(s, 0, horizon_client::menu::Input::Pickup)
             && self.tweak_click(501, 0, horizon_client::menu::Input::Pickup)
@@ -1145,6 +1160,33 @@ pub(super) mod tests {
             game.armor[1] = Some(stack.clone());
             let carried_before = game.carried.clone();
             assert!(!game.swap_chest_armor(0), "no inventory menu: refuses");
+            assert_eq!(game.armor[1], Some(stack), "chest armor unchanged");
+            assert_eq!(game.carried, carried_before, "carried unchanged");
+        });
+    }
+
+    /// With a chest (or any container) open, `screen == Screen::Inventory` but
+    /// `container` is set: slot 501 is not in that menu, so `swap_chest_armor`
+    /// must refuse before any click, leaving armor and carried untouched.
+    /// Ignored in unit tests: `with_client_game` needs `HORIZON_TEST_RESOURCES` (daily job only).
+    #[ignore = "daily"]
+    #[test]
+    fn swap_chest_armor_refuses_with_chest_open() {
+        use horizon_client::items::ItemStack;
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            let stack = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
+                item: "minecraft:diamond_chestplate".into(),
+                count: 1,
+                damage: 0,
+                extra: None,
+            };
+            game.armor[1] = Some(stack.clone());
+            game.screen = Screen::Inventory;
+            game.container = Some((0, 64, 0));
+            let carried_before = game.carried.clone();
+            assert!(!game.swap_chest_armor(0), "chest open: refuses");
             assert_eq!(game.armor[1], Some(stack), "chest armor unchanged");
             assert_eq!(game.carried, carried_before, "carried unchanged");
         });

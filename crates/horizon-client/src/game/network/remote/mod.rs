@@ -1197,7 +1197,7 @@ impl Game<'_> {
     pub(super) fn inventory_screen_slot(menu: &str, slot: i32) -> Option<usize> {
         Self::inventory_screen_slot_body(menu, slot)
     }
-    pub(super) fn menu_slot_index(menu: &str, internal: usize) -> Option<usize> {
+    pub(in crate::game) fn menu_slot_index(menu: &str, internal: usize) -> Option<usize> {
         Self::menu_slot_index_body(menu, internal)
     }
     pub(super) fn remote_station_kind(menu: &str) -> Option<super::stations::Kind> {
@@ -1624,7 +1624,7 @@ impl Game<'_> {
     }
 
     // screens.rs
-    pub(super) fn remote_menu_type(&self) -> Option<&str> {
+    pub(in crate::game) fn remote_menu_type(&self) -> Option<&str> {
         self.remote_menu_type_body()
     }
     pub(super) fn remote_menu_title(&self) -> Option<horizon_client::text::Text> {
