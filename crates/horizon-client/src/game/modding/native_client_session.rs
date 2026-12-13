@@ -1201,7 +1201,7 @@ pub(super) mod tests {
     fn click_menu_name_accepts_remote_without_menu() {
         with_client_game(|game| {
             let _server = logged_client(game);
-            game.remote.as_mut().unwrap().menu = None;
+            game.remote.as_mut().unwrap().menu.set(None);
             assert_eq!(
                 game.click_menu_name(0),
                 Some("inventory".to_owned()),
@@ -1222,7 +1222,8 @@ pub(super) mod tests {
     fn click_menu_name_refuses_remote_furnace_menu() {
         with_client_game(|game| {
             let _server = logged_client(game);
-            game.remote.as_mut().unwrap().menu = Some((1, "minecraft:furnace".to_owned()));
+            game.remote.as_mut().unwrap()
+                .menu.set(Some((1, "minecraft:furnace".to_owned())));
             assert_eq!(game.click_menu_name(0), None, "furnace: slot 0 refused");
             assert_eq!(
                 game.click_menu_name(501),
@@ -1248,12 +1249,12 @@ pub(super) mod tests {
             game.inventory[10] = Some(ItemStack::new("minecraft:iron_ingot", 7));
             assert!(game.swap_inventory_slots(9, 10), "swap succeeds");
             assert_eq!(
-                game.inventory[9].as_ref().map(|s| s.item.as_str()),
+                game.inventory[9].as_ref().map(|s| s.item.as_ref()),
                 Some("minecraft:iron_ingot"),
                 "slot 9 now holds the ingot"
             );
             assert_eq!(
-                game.inventory[10].as_ref().map(|s| s.item.as_str()),
+                game.inventory[10].as_ref().map(|s| s.item.as_ref()),
                 Some("minecraft:diamond"),
                 "slot 10 now holds the diamond"
             );
