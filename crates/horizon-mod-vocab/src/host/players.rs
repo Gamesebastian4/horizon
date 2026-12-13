@@ -335,7 +335,8 @@ pub trait PlayersClientHost {
     /// when the swap was made (the chest armor stack changed); false, with nothing changed,
     /// outside a logged-in client world, for a slot past the 36, for a spectator or while the
     /// hand holds a stack, or when no inventory menu is open (chest armor slot 501 is not
-    /// clickable in chests, crafting tables, etc.). Horizon's default mode (integrated
+    /// clickable in chests, crafting tables, etc.; `swap_chest_armor` requires a menu with
+    /// slot 501 — i.e. the `"inventory"` menu). Horizon's default mode (integrated
     /// singleplayer and multiplayer) runs over `remote`, so each click goes out as a
     /// `ContainerClick`; in the local in-frame mode (without `remote`) `tweak_click` mutates
     /// local state without a packet. Returns `true` only when `armor[1]` changed versus the
@@ -419,7 +420,9 @@ pub trait PlayersClientHost {
     /// nothing changed, outside a logged-in client world, for a slot outside
     /// 0..36, for the same slot twice, for a spectator (its number keys open the
     /// spectator menu) or while the hand holds a stack (the clicks need it empty).
-    /// The inventory is the server's: the swap goes as the clicks a player makes
+    /// A hotbar key swaps with one SWAP click; two backpack slots swap through
+    /// hotbar slot 0 as a bridge (three SWAP clicks, slot 0 restored). The
+    /// inventory is the server's: the swap goes as the clicks a player makes
     /// on it, one SWAP click with the hotbar key `slot_b` held over `slot_a` when
     /// `slot_b` is a hotbar slot (0..9), and the left clicks that carry what `slot_a` held
     /// over to `slot_b` otherwise. They are predicted on this client
@@ -428,7 +431,9 @@ pub trait PlayersClientHost {
     /// draws. Horizon's default mode (integrated singleplayer and multiplayer) runs
     /// over `remote`, so each click is sent as a `ContainerClick`; in the local
     /// in-frame mode (without `remote`) `tweak_click` mutates local state without a
-    /// packet.
+    /// packet. Works with chests, furnaces and crafting tables when both slots map
+    /// into the open menu (`swap_inventory_slots` does not require slot 501), but
+    /// never simulates clicks on a creative-screen tab.
     #[access(WorldOnly)]
     fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool;
 }
