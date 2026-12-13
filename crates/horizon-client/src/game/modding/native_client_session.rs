@@ -297,7 +297,10 @@ impl Game<'_> {
     /// holds a stack. The clicks run on the menu engine's own copy of the player's
     /// slots (`slot_mut`'s, where they live), and on a server each one is predicted
     /// here and sent as a `ContainerClick`, so the server keeps the inventory this
-    /// client draws.
+    /// client draws. Horizon's default mode (integrated singleplayer and multiplayer)
+    /// runs over `remote`, so each click is sent as a `ContainerClick`; in the local
+    /// in-frame mode (without `remote`) `tweak_click` mutates local state and sends no
+    /// packet.
     pub(in crate::game) fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool {
         if self.native_session().is_none() {
             return false;
@@ -314,12 +317,12 @@ impl Game<'_> {
         // The clicks run on the open inventory menu: both slots must map in it
         // the same way `tweak_click`'s click path maps them, so refuse outside
         // it instead of failing silently.
-        let Some(_) = self.click_menu_name(a) else {
+        if self.click_menu_name(a).is_none() {
             return false;
-        };
-        let Some(_) = self.click_menu_name(b) else {
+        }
+        if self.click_menu_name(b).is_none() {
             return false;
-        };
+        }
         if b < 9 {
             // A hotbar key held over `slot_a`: one SWAP click, which swaps the two
             // slots whatever they hold.
@@ -375,7 +378,11 @@ impl Game<'_> {
     /// logged-in client world, for a slot past the 36, for a spectator, while the hand holds a
     /// stack, or when no inventory menu is open (chest armor slot 501 is not clickable in
     /// chests, crafting tables, etc.). Both slots are checked against the same menu mapping the
-    /// click path uses before the first click, so there is no cursor drift.
+    /// click path uses before the first click, so there is no cursor drift. Horizon's default
+    /// mode (integrated singleplayer and multiplayer) runs over `remote`, so each click goes
+    /// out as a `ContainerClick`; in the local in-frame mode (without `remote`) `tweak_click`
+    /// mutates local state without a packet. Returns `true` only when `armor[1]` changed
+    /// versus the value before the swap — swapping two identical stacks returns `false`.
     pub(in crate::game) fn swap_chest_armor(&mut self, slot: u8) -> bool {
         if self.native_session().is_none()
             || usize::from(slot) >= self.inventory.len()
@@ -385,9 +392,9 @@ impl Game<'_> {
             return false;
         }
         let s = usize::from(slot);
-        let Some(_) = self.click_menu_name(s) else {
+        if self.click_menu_name(s).is_none() {
             return false;
-        };
+        }
         let before = self.armor[1].clone();
         let swapped = self.tweak_click(s, 0, horizon_client::menu::Input::Pickup)
             && self.tweak_click(501, 0, horizon_client::menu::Input::Pickup)
@@ -484,7 +491,10 @@ impl Game<'_> {
     /// false, sending nothing, with no logged-in client world or when a mod's
     /// `client_packet_send` cancels it. The carried (selected hotbar slot) item is flushed
     /// first, as vanilla's `ensureHasSentCarriedItem` does, so a `select_hotbar_slot`
-    /// immediately before this call is seen by the server.
+    /// immediately before this call is seen by the server. Horizon's default mode
+    /// (integrated singleplayer and multiplayer) runs over `remote`, so `send_play`
+    /// queues the `UseItemOn` packet; in the local in-frame mode (without `remote`)
+    /// `send_play` returns `false` and nothing is sent.
     pub(super) fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool {
         if self.native_session().is_none() {
             return false;

@@ -335,7 +335,11 @@ pub trait PlayersClientHost {
     /// when the swap was made (the chest armor stack changed); false, with nothing changed,
     /// outside a logged-in client world, for a slot past the 36, for a spectator or while the
     /// hand holds a stack, or when no inventory menu is open (chest armor slot 501 is not
-    /// clickable in chests, crafting tables, etc.).
+    /// clickable in chests, crafting tables, etc.). Horizon's default mode (integrated
+    /// singleplayer and multiplayer) runs over `remote`, so each click goes out as a
+    /// `ContainerClick`; in the local in-frame mode (without `remote`) `tweak_click` mutates
+    /// local state without a packet. Returns `true` only when `armor[1]` changed versus the
+    /// value before the swap — swapping two identical stacks returns `false`.
     #[access(WorldOnly)]
     fn swap_chest_armor(&mut self, slot: u8) -> bool;
     /// Side: client.
@@ -392,7 +396,10 @@ pub trait PlayersClientHost {
     /// Nothing is predicted on this client: the block's use, a placement and the arm swing follow
     /// the server's answer, as they do for a click whose block the game cannot predict. True when
     /// the packet was queued for the server; false, sending nothing, outside a logged-in client
-    /// world or when a mod's `client_packet_send` cancels it.
+    /// world or when a mod's `client_packet_send` cancels it. Horizon's default mode (integrated
+    /// singleplayer and multiplayer) runs over `remote`, so `send_play` queues the `UseItemOn`
+    /// packet; in the local in-frame mode (without `remote`) `send_play` returns `false` and
+    /// nothing is sent.
     #[access(WorldOnly)]
     fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool;
     /// Side: client.
@@ -418,7 +425,10 @@ pub trait PlayersClientHost {
     /// over to `slot_b` otherwise. They are predicted on this client
     /// ([`Self::local_inventory`] answers the swap at once) and each one goes out
     /// as a `ContainerClick`, so the server ends with the inventory this client
-    /// draws.
+    /// draws. Horizon's default mode (integrated singleplayer and multiplayer) runs
+    /// over `remote`, so each click is sent as a `ContainerClick`; in the local
+    /// in-frame mode (without `remote`) `tweak_click` mutates local state without a
+    /// packet.
     #[access(WorldOnly)]
     fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool;
 }
