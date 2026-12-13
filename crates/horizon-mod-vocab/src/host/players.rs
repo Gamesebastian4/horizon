@@ -414,7 +414,7 @@ pub trait PlayersClientHost {
     /// spectator menu) or while the hand holds a stack (the clicks need it empty).
     /// The inventory is the server's: the swap goes as the clicks a player makes
     /// on it, one SWAP click with the hotbar key `slot_b` held over `slot_a` when
-    /// that is a hotbar slot, and the left clicks that carry what `slot_a` held
+    /// `slot_b` is a hotbar slot (0..9), and the left clicks that carry what `slot_a` held
     /// over to `slot_b` otherwise. They are predicted on this client
     /// ([`Self::local_inventory`] answers the swap at once) and each one goes out
     /// as a `ContainerClick`, so the server ends with the inventory this client

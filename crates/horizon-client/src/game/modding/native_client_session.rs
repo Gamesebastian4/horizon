@@ -311,6 +311,15 @@ impl Game<'_> {
         if self.carried.is_some() || self.spectator() {
             return false;
         }
+        // The clicks run on the open inventory menu: both slots must map in it
+        // the same way `tweak_click`'s click path maps them, so refuse outside
+        // it instead of failing silently.
+        let Some(_) = self.click_menu_name(a) else {
+            return false;
+        };
+        let Some(_) = self.click_menu_name(b) else {
+            return false;
+        };
         if b < 9 {
             // A hotbar key held over `slot_a`: one SWAP click, which swaps the two
             // slots whatever they hold.
@@ -347,7 +356,7 @@ impl Game<'_> {
     fn click_menu_name(&self, s: usize) -> Option<String> {
         let name = if self.remote.is_some() {
             Some(self.remote_menu().1)
-        } else if self.screen == Screen::Inventory
+        } else if matches!(self.screen, Screen::Inventory | Screen::Creative)
             && self.station.is_none()
             && self.container.is_none()
         {
@@ -1233,6 +1242,30 @@ pub(super) mod tests {
         });
     }
 
+    /// `click_menu_name` accepts the creative screen too: it is the player's
+    /// inventory menu, with neither station nor container set.
+    /// Ignored in unit tests: `with_client_game` needs `HORIZON_TEST_RESOURCES` (daily job only).
+    #[ignore = "daily"]
+    #[test]
+    fn click_menu_name_accepts_creative_menu() {
+        use crate::game::Screen;
+        with_client_game(|game| {
+            game.screen = Screen::Creative;
+            game.station = None;
+            game.container = None;
+            assert_eq!(
+                game.click_menu_name(0),
+                Some("inventory".to_owned()),
+                "creative: hotbar slot maps"
+            );
+            assert_eq!(
+                game.click_menu_name(501),
+                Some("inventory".to_owned()),
+                "creative: armor slot maps"
+            );
+        });
+    }
+
     /// `swap_inventory_slots` swaps two distinct items in the local inventory: a stack in
     /// slot 9 and a stack in slot 10 exchange places, and nothing is carried afterward.
     #[ignore = "daily"]
@@ -1283,6 +1316,24 @@ pub(super) mod tests {
             assert_eq!(game.inventory[9].as_ref().map(|s| s.count), Some(7));
             assert_eq!(game.inventory[10].as_ref().map(|s| s.count), Some(4));
             assert!(game.carried.is_none(), "nothing carried afterward");
+        });
+    }
+
+    /// `swap_inventory_slots` refuses outside an inventory menu: with no screen
+    /// open (local, no remote session) it returns false and changes nothing.
+    /// Ignored in unit tests: `with_client_game` needs `HORIZON_TEST_RESOURCES` (daily job only).
+    #[ignore = "daily"]
+    #[test]
+    fn swap_inventory_slots_refuses_without_screen() {
+        use horizon_client::items::ItemStack;
+        with_client_game(|game| {
+            game.inventory[9] = Some(ItemStack::new("minecraft:diamond", 4));
+            game.inventory[10] = Some(ItemStack::new("minecraft:iron_ingot", 7));
+            let before = game.inventory.clone();
+            let carried_before = game.carried.clone();
+            assert!(!game.swap_inventory_slots(9, 10), "no inventory menu: refuses");
+            assert_eq!(game.inventory, before, "inventory unchanged");
+            assert_eq!(game.carried, carried_before, "carried unchanged");
         });
     }
 }
