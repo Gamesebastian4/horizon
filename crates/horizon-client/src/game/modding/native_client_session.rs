@@ -319,6 +319,9 @@ impl Game<'_> {
         // No hotbar key swaps two backpack slots: the left clicks a player makes,
         // one taking what `slot_a` holds, one putting it down in `slot_b` and
         // taking what `slot_b` held, and a third when the hand still holds some.
+        // Offhand (slot 40) and armor (slots 36-39) are not hotbar slots, so they
+        // go through these same Pickup clicks: vanilla parity, no safe_insert or
+        // fusion for any of them.
         self.tweak_click(a, 0, horizon_client::menu::Input::Pickup)
             && self.tweak_click(b, 0, horizon_client::menu::Input::Pickup)
             && (self.carried.is_none()
@@ -337,24 +340,23 @@ impl Game<'_> {
     /// and the chest armor slot (501). `screen == Screen::Inventory` alone is
     /// not enough: chest-like containers also open on `Screen::Inventory` but
     /// use `container` (not `station`), and slot 501 is not one of their slots.
-    /// For a remote server the menu name comes from `remote_menu_type()`;
-    /// locally a plain inventory screen is the `"inventory"` menu, and with a
-    /// container open we cannot name the local container menu from this module
-    /// so we refuse rather than guess the name.
-    fn click_menu_name(&self, s: usize) -> Option<&str> {
+    /// For a remote server the menu name comes from `remote_menu().1`
+    /// (`"inventory"` when no menu is open); locally a plain inventory screen
+    /// is the `"inventory"` menu, and with a container open we cannot name the
+    /// local container menu from this module so we refuse rather than guess the name.
+    fn click_menu_name(&self, s: usize) -> Option<String> {
         let name = if self.remote.is_some() {
-            self.remote_menu_type()
+            Some(self.remote_menu().1)
         } else if self.screen == Screen::Inventory
             && self.station.is_none()
             && self.container.is_none()
         {
-            Some("inventory")
+            Some("inventory".to_owned())
         } else {
             None
         };
         name.filter(|name| {
-            Self::menu_slot_index(name, s).is_some()
-                && Self::menu_slot_index(name, 501).is_some()
+            Self::menu_slot_index(name, s).is_some() && Self::menu_slot_index(name, 501).is_some()
         })
     }
 
@@ -1189,6 +1191,97 @@ pub(super) mod tests {
             assert!(!game.swap_chest_armor(0), "chest open: refuses");
             assert_eq!(game.armor[1], Some(stack), "chest armor unchanged");
             assert_eq!(game.carried, carried_before, "carried unchanged");
+        });
+    }
+
+    /// `click_menu_name` accepts a remote server with no menu open: `remote_menu().1` is
+    /// `"inventory"`, and both an inventory slot and the armor slot 501 map in it.
+    #[ignore = "daily"]
+    #[test]
+    fn click_menu_name_accepts_remote_without_menu() {
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.remote.as_mut().unwrap().menu = None;
+            assert_eq!(
+                game.click_menu_name(0),
+                Some("inventory".to_owned()),
+                "inventory slot maps"
+            );
+            assert_eq!(
+                game.click_menu_name(501),
+                Some("inventory".to_owned()),
+                "armor slot maps"
+            );
+        });
+    }
+
+    /// `click_menu_name` rejects a remote server with a non-inventory menu open: slot 501
+    /// does not map in a furnace menu, so neither an inventory slot nor the armor slot map.
+    #[ignore = "daily"]
+    #[test]
+    fn click_menu_name_refuses_remote_furnace_menu() {
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.remote.as_mut().unwrap().menu = Some((1, "minecraft:furnace".to_owned()));
+            assert_eq!(game.click_menu_name(0), None, "furnace: slot 0 refused");
+            assert_eq!(
+                game.click_menu_name(501),
+                None,
+                "furnace: armor slot refused"
+            );
+        });
+    }
+
+    /// `swap_inventory_slots` swaps two distinct items in the local inventory: a stack in
+    /// slot 9 and a stack in slot 10 exchange places, and nothing is carried afterward.
+    #[ignore = "daily"]
+    #[test]
+    fn swap_inventory_slots_swaps_distinct_items() {
+        use crate::game::Screen;
+        use horizon_client::items::ItemStack;
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.screen = Screen::Inventory;
+            game.station = None;
+            game.container = None;
+            game.inventory[9] = Some(ItemStack::new("minecraft:diamond", 4));
+            game.inventory[10] = Some(ItemStack::new("minecraft:iron_ingot", 7));
+            assert!(game.swap_inventory_slots(9, 10), "swap succeeds");
+            assert_eq!(
+                game.inventory[9].as_ref().map(|s| s.item.as_str()),
+                Some("minecraft:iron_ingot"),
+                "slot 9 now holds the ingot"
+            );
+            assert_eq!(
+                game.inventory[10].as_ref().map(|s| s.item.as_str()),
+                Some("minecraft:diamond"),
+                "slot 10 now holds the diamond"
+            );
+            assert_eq!(game.inventory[9].as_ref().map(|s| s.count), Some(7));
+            assert_eq!(game.inventory[10].as_ref().map(|s| s.count), Some(4));
+            assert!(game.carried.is_none(), "nothing carried afterward");
+        });
+    }
+
+    /// `swap_inventory_slots` on two slots holding the same item type still performs the
+    /// swap clicks (vanilla parity): the counts and items exchange, so the observable
+    /// inventory is unchanged, but the hand ends empty as with distinct items.
+    #[ignore = "daily"]
+    #[test]
+    fn swap_inventory_slots_same_item_type_documented() {
+        use crate::game::Screen;
+        use horizon_client::items::ItemStack;
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.screen = Screen::Inventory;
+            game.station = None;
+            game.container = None;
+            game.inventory[9] = Some(ItemStack::new("minecraft:diamond", 4));
+            game.inventory[10] = Some(ItemStack::new("minecraft:diamond", 7));
+            assert!(game.swap_inventory_slots(9, 10), "same-type swap succeeds");
+            assert_eq!(game.inventory[9].as_ref().map(|s| s.count), Some(7));
+            assert_eq!(game.inventory[10].as_ref().map(|s| s.count), Some(4));
+            assert!(game.carried.is_none(), "nothing carried afterward");
         });
     }
 }

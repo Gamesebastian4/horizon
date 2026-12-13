@@ -326,7 +326,7 @@ pub trait PlayersClientHost {
     fn set_local_player_on_ground(&mut self, on_ground: bool);
     /// Side: client.
     /// The local player's chest armor stack (armor slot 1, container slot 501), `None` when
-    /// there is no logged-in client world.
+    /// there is no logged-in client world or the chest armor slot is empty.
     #[access(ClientSetup)]
     fn local_chest_armor(&self) -> Option<ItemStack>;
     /// Side: client.
@@ -388,11 +388,11 @@ pub trait PlayersClientHost {
     /// .performUseItemOn`), as a right click on that block does: the server gets the
     /// `ServerboundUseItemOnPacket` for the hand (`offhand` for the off hand, the main hand
     /// otherwise), the block `pos`, the face clamped to 0..=5, the cursor at the centre of the
-    /// block, not inside the block, and sequence 0. Nothing is predicted on this client: the
-    /// block's use, a placement and the arm swing follow the server's answer, as they do for a
-    /// click whose block the game cannot predict. True when the packet was queued for the
-    /// server; false, sending nothing, outside a logged-in client world or when a mod's
-    /// `client_packet_send` cancels it.
+    /// block, not inside the block, and sequence 0 (a fixed sequence 0, not incremented per use).
+    /// Nothing is predicted on this client: the block's use, a placement and the arm swing follow
+    /// the server's answer, as they do for a click whose block the game cannot predict. True when
+    /// the packet was queued for the server; false, sending nothing, outside a logged-in client
+    /// world or when a mod's `client_packet_send` cancels it.
     #[access(WorldOnly)]
     fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool;
     /// Side: client.
