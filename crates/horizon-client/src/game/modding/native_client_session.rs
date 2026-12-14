@@ -1473,7 +1473,21 @@ pub(super) mod tests {
                 "occupied chest armor slot"
             );
             assert!(game.local_selected_slot().is_some(), "selected slot reads");
-            assert!(game.local_rotation().is_some(), "rotation reads");
+            // `local_rotation` needs the local player the logged-in fixture does not install.
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::ZERO,
+                )
+                .unwrap(),
+            );
+            game.yaw = 12.5;
+            game.pitch = -30.0;
+            assert_eq!(
+                game.local_rotation(),
+                Some([12.5, -30.0]),
+                "rotation reads the live view angles"
+            );
             let _ground = game.local_is_on_ground();
             let _flying = game.local_is_flying();
             let _swimming = game.local_is_swimming();
