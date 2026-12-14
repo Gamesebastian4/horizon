@@ -402,14 +402,14 @@ pub trait PlayersClientHost {
     /// Swap the local player's chest armor (container slot 501) with an inventory slot
     /// `slot` (0..36) using pickup clicks, as a player dragging the chest armor would. True
     /// when the swap was made (the chest armor stack changed); false, with nothing changed,
-    /// outside a logged-in client world, for a slot past the 36, for a spectator or while the
-    /// hand holds a stack, or when no inventory menu is open (chest armor slot 501 is not
-    /// clickable in chests, crafting tables, etc.; `swap_chest_armor` requires a menu with
-    /// slot 501 — i.e. the `"inventory"` menu). Horizon's default mode (integrated
+    /// outside a logged-in client world, for a slot past the 36, for a spectator, while the
+    /// hand holds a stack, or when the creative screen or a non-inventory container (chest,
+    /// furnace, crafting table, etc.) is open — chest armor slot 501 is clickable only while
+    /// the player's own inventory menu is active. Horizon's default mode (integrated
     /// singleplayer and multiplayer) runs over `remote`, so each click goes out as a
-    /// `ContainerClick`; in the local in-frame mode (without `remote`) `tweak_click` mutates
-    /// local state without a packet. Returns `true` only when `armor[1]` changed versus the
-    /// value before the swap — swapping two identical stacks returns `false`.
+    /// `ContainerClick`; otherwise the click is applied locally and nothing is sent. Returns
+    /// `true` only when the chest armor stack changed versus the value before the swap —
+    /// swapping two identical stacks returns `false`.
     #[access(WorldOnly)]
     fn swap_chest_armor(&mut self, slot: u8) -> bool;
     /// Side: client.
@@ -461,24 +461,24 @@ pub trait PlayersClientHost {
     /// Uses the local player's held item on the block at `pos` (`MultiPlayerGameMode
     /// .performUseItemOn`), as a right click on that block does: the server gets the
     /// `ServerboundUseItemOnPacket` for the hand (`offhand` for the off hand, the main hand
-    /// otherwise), the block `pos`, the face clamped to 0..=5, the cursor at the centre of the
-    /// block, not inside the block, and sequence 0 (a fixed sequence 0, not incremented per use).
-    /// Nothing is predicted on this client: the block's use, a placement and the arm swing follow
-    /// the server's answer, as they do for a click whose block the game cannot predict. True when
-    /// the packet was queued for the server; false, sending nothing, outside a logged-in client
-    /// world or when a mod's `client_packet_send` cancels it. Horizon's default mode (integrated
-    /// singleplayer and multiplayer) runs over `remote`, so `send_play` queues the `UseItemOn`
-    /// packet; in the local in-frame mode (without `remote`) `send_play` returns `false` and
-    /// nothing is sent.
+    /// otherwise), the block `pos`, the face (`0..=5`; a face above `5` is refused, sending
+    /// nothing), the cursor at the centre of the block, not inside the block, and sequence 0
+    /// (a fixed sequence 0, not incremented per use). Nothing is predicted on this client: the
+    /// block's use, a placement and the arm swing follow the server's answer, as they do for a
+    /// click whose block the game cannot predict. True when the packet was queued for the
+    /// server; false, sending nothing, outside a logged-in client world, for a face above `5`,
+    /// or when a mod's `client_packet_send` cancels it. Horizon's default mode (integrated
+    /// singleplayer and multiplayer) runs over `remote`, so the `UseItemOn` packet is queued;
+    /// otherwise nothing is sent.
     #[access(WorldOnly)]
     fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool;
     /// Side: client.
     /// Asks the server to move the camera to the player `uuid` names, as the high and low
     /// halves of its UUID (`ServerboundTeleportToEntityPacket`), the way the spectator menu's
     /// Teleport to Player does: a spectator's request, which the server answers by attaching
-    /// the camera to that player. True when the packet was queued for the server; false,
-    /// sending nothing, outside a logged-in client world or when a mod's
-    /// `client_packet_send` cancels it.
+    /// the camera to that player. Refused, sending nothing, with no logged-in client world,
+    /// when the local player is not a spectator, or when a mod's `client_packet_send` cancels
+    /// it.
     #[access(WorldOnly)]
     fn send_spectator_teleport(&mut self, uuid: [u64; 2]) -> bool;
     /// Side: client.
@@ -488,19 +488,13 @@ pub trait PlayersClientHost {
     /// hotbar the way a player moves it. True when the swap was made; false, with
     /// nothing changed, outside a logged-in client world, for a slot outside
     /// 0..36, for the same slot twice, for a spectator (its number keys open the
-    /// spectator menu) or while the hand holds a stack (the clicks need it empty).
-    /// A hotbar key swaps with one SWAP click; two backpack slots swap through
-    /// hotbar slot 0 as a bridge (three SWAP clicks, slot 0 restored). The
-    /// inventory is the server's: the swap goes as the clicks a player makes
-    /// on it using SWAP clicks only. They are predicted on this client
-    /// ([`Self::local_inventory`] answers the swap at once) and each one goes out
-    /// as a `ContainerClick`, so the server ends with the inventory this client
-    /// draws. Horizon's default mode (integrated singleplayer and multiplayer) runs
-    /// over `remote`, so each click is sent as a `ContainerClick`; in the local
-    /// in-frame mode (without `remote`) `tweak_click` mutates local state without a
-    /// packet. Works with chests, furnaces and crafting tables when both slots map
-    /// into the open menu (`swap_inventory_slots` does not require slot 501), but
-    /// never simulates clicks on a creative-screen tab.
+    /// spectator menu) or while the hand holds a stack (the clicks need it empty),
+    /// or while the creative screen is open. A hotbar key swaps with one SWAP
+    /// click; two backpack slots use hotbar slot 0 as a 3-SWAP bridge (slot 0
+    /// restored). The swaps are not atomic: if a click fails or another mod
+    /// cancels it through `client_packet_send`, some slots may already have
+    /// changed. Works with chests, furnaces and crafting tables when both slots
+    /// map into the open menu (slot 501 is not required).
     #[access(WorldOnly)]
     fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool;
 }

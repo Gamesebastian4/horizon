@@ -3,9 +3,9 @@
 //! `ClientHost::send_spectator_teleport`).
 
 use super::{Game, Screen, remote::Remote};
+use horizon_protocol::packets::play::{self, Serverbound as S};
 #[cfg(test)]
 use mod_api::prelude::*;
-use horizon_protocol::packets::play::{self, Serverbound as S};
 use mod_api::{BlockBreakingState, BlockPos, ClientFrameStats, ClientServer, PlayerRef};
 
 impl Game<'_> {
@@ -26,7 +26,7 @@ impl Game<'_> {
                 .as_ref()
                 .map(|server| server.world_name.clone()),
             address: (remote.session.address != "local")
-                .then_some(horizon_client::net::shown_address(&remote.session.address)),
+                .then(|| horizon_client::net::shown_address(&remote.session.address)),
             integrated_local: self.integrated.is_some(),
             save_folder: self
                 .integrated
@@ -54,7 +54,7 @@ impl Game<'_> {
     /// None outside a logged-in client world or before it arrives.
     pub(super) fn native_client_server_brand(&self) -> Option<String> {
         let remote = self.native_session()?;
-        remote.brand_received.then_some(remote.brand.clone())
+        remote.brand_received.then(|| remote.brand.clone())
     }
 
     /// The player list as the Tab overlay draws it ([`tab_list`]); None outside a logged-in
@@ -293,17 +293,12 @@ impl Game<'_> {
     /// Two of the local player's 36 main inventory slots swapped, hotbar first
     /// (`local_inventory`'s order), as a player's clicks swap them. True when the swap
     /// was made; false, with nothing changed, outside a logged-in client world, for a
-    /// slot past the 36, for the same slot twice, for a spectator or while the hand
-    /// holds a stack. A hotbar key swaps with one SWAP click; two backpack slots swap
-    /// through hotbar slot 0 as a bridge (three SWAP clicks, slot 0 restored). The
-    /// clicks run on the menu engine's own copy of the player's slots
-    /// (`slot_mut`'s, where they live), and on a server each one is predicted
-    /// here and sent as a `ContainerClick`, so the server keeps the inventory this
-    /// client draws. Horizon's default mode (integrated singleplayer and multiplayer)
-    /// runs over `remote`, so each click is sent as a `ContainerClick`; in the local
-    /// in-frame mode (without `remote`) `tweak_click` mutates local state and sends no
-    /// packet. Works with chests, furnaces and crafting tables when both slots map
-    /// into the open menu (`require_chest` false); does not touch the creative screen.
+    /// slot past the 36, for the same slot twice, for a spectator, for a stack carried
+    /// by the hand, or while the creative screen is open. A hotbar key swaps with one
+    /// SWAP click; two backpack slots use hotbar slot 0 as a 3-SWAP bridge (slot 0
+    /// restored). The swaps are not atomic: if a click fails or another mod cancels it
+    /// through `client_packet_send`, some slots may already have changed. Works with
+    /// chests, furnaces and crafting tables when both slots map into the open menu.
     pub(in crate::game) fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool {
         if self.native_session().is_none() {
             return false;
@@ -318,12 +313,12 @@ impl Game<'_> {
             return false;
         }
         // The clicks run on the open inventory menu: both slots must map in it
-        // the same way `tweak_click`'s click path maps them, so refuse outside
-        // it instead of failing silently.
-        if self.click_menu_name(a, false).is_none() {
+        // the same way the click path maps them, so refuse outside it instead
+        // of failing silently.
+        if !self.can_click_menu_slot(a, false) {
             return false;
         }
-        if self.click_menu_name(b, false).is_none() {
+        if !self.can_click_menu_slot(b, false) {
             return false;
         }
         match (a < 9, b < 9) {
@@ -337,52 +332,44 @@ impl Game<'_> {
     }
 
     /// The local player's chest armor stack (armor slot 1, container slot 501), as worn by the
-    /// local player; None outside a logged-in client world. It reads this window's own copy and
-    /// sends nothing.
+    /// local player; None outside a logged-in client world, and None when the chest armor slot
+    /// is empty. It reads this window's own copy and sends nothing.
     pub(in crate::game) fn local_chest_armor(&self) -> Option<horizon_client::items::ItemStack> {
         self.native_session()?;
         self.armor[1].clone()
     }
 
-    /// True when the open screen's menu maps both the given inventory slot `s`
-    /// and (when `require_chest` is set) the chest armor slot (501). `screen == Screen::Inventory` alone
-    /// is not enough: chest-like containers also open on `Screen::Inventory` but
-    /// use `container` (not `station`), and slot 501 is not one of their slots.
-    /// For a remote server the menu name comes from `remote_menu().1`
-    /// (`"inventory"` when no menu is open); locally a plain inventory screen
-    /// is the `"inventory"` menu, and with a container open we cannot name the
-    /// local container menu from this module so we refuse rather than guess the name.
-    /// `require_chest` is true only for `swap_chest_armor`, which needs the armor slot clickable;
-    /// `swap_inventory_slots` calls it with `require_chest = false`, so it works with chests,
-    /// furnaces and crafting tables when both slots map into the open menu.
-    fn click_menu_name(&self, s: usize, require_chest: bool) -> Option<String> {
-        let name = if self.remote.is_some() {
-            Some(self.remote_menu().1)
-        } else if matches!(self.screen, Screen::Inventory)
-            && self.station.is_none()
-            && self.container.is_none()
-        {
-            Some("inventory".to_owned())
-        } else {
-            None
-        };
-        name.filter(|name| {
-            Self::menu_slot_index(name, s).is_some()
-                && (!require_chest || Self::menu_slot_index(name, 501).is_some())
-        })
+    /// Returns true when the open screen's menu maps the given inventory slot `s`
+    /// (and, when `require_chest` is set, the chest armor slot 501) the same way
+    /// the click path maps them, so a mod can test before clicking. `screen ==
+    /// Screen::Inventory` alone is not enough: chest-like containers also open on
+    /// `Screen::Inventory` but use `container` (not `station`), and slot 501 is
+    /// not one of their slots. For a remote session the menu name comes from
+    /// `remote_menu().1` (`"inventory"` when no menu is open); with no remote
+    /// session there is no named local menu and this returns false. The creative
+    /// screen is always rejected. `require_chest` is true only for chest-armor
+    /// swaps, which need the armor slot clickable.
+    fn can_click_menu_slot(&self, s: usize, require_chest: bool) -> bool {
+        if matches!(self.screen, Screen::Creative) {
+            return false;
+        }
+        let name = self.remote_menu().1;
+        Self::menu_slot_index(&name, s).is_some()
+            && (!require_chest || Self::menu_slot_index(&name, 501).is_some())
     }
 
     /// Swap the local player's chest armor (container slot 501) with an inventory slot `slot`
     /// (0..36) using pickup clicks, as a player dragging the chest armor would. True when the
     /// swap was made (the chest armor stack changed); false, with nothing changed, outside a
     /// logged-in client world, for a slot past the 36, for a spectator, while the hand holds a
-    /// stack, or when no inventory menu is open (chest armor slot 501 is not clickable in
-    /// chests, crafting tables, etc.). Both slots are checked against the same menu mapping the
-    /// click path uses before the first click, so there is no cursor drift. Horizon's default
-    /// mode (integrated singleplayer and multiplayer) runs over `remote`, so each click goes
-    /// out as a `ContainerClick`; in the local in-frame mode (without `remote`) `tweak_click`
-    /// mutates local state without a packet. Returns `true` only when `armor[1]` changed
-    /// versus the value before the swap — swapping two identical stacks returns `false`.
+    /// stack, or when the creative screen or a non-inventory container (chest, furnace, crafting
+    /// table, etc.) is open — chest armor slot 501 is clickable only while the player's own
+    /// inventory menu is active. Both slots are checked against the same menu mapping the click
+    /// path uses before the first click, so there is no cursor drift. Horizon's default mode
+    /// (integrated singleplayer and multiplayer) runs over `remote`, so each click goes out as
+    /// a `ContainerClick`; otherwise the click is applied locally and nothing is sent.
+    /// Returns `true` only when `armor[1]` changed versus the value before the swap — swapping
+    /// two identical stacks returns `false`.
     pub(in crate::game) fn swap_chest_armor(&mut self, slot: u8) -> bool {
         if self.native_session().is_none()
             || usize::from(slot) >= self.inventory.len()
@@ -392,7 +379,7 @@ impl Game<'_> {
             return false;
         }
         let s = usize::from(slot);
-        if self.click_menu_name(s, true).is_none() {
+        if !self.can_click_menu_slot(s, true) {
             return false;
         }
         let before = self.armor[1].clone();
@@ -486,26 +473,27 @@ impl Game<'_> {
     /// Uses the local player's held item on the block at `pos`
     /// (`MultiPlayerGameMode.performUseItemOn`), as a right click on that block does. The
     /// packet carries the hand (`offhand` for the off hand, the main hand otherwise), the
-    /// clamped face, the cursor at the centre of the block, not inside the block, and
-    /// sequence 0; nothing is predicted on this client. True when `send_play` queued it:
-    /// false, sending nothing, with no logged-in client world or when a mod's
-    /// `client_packet_send` cancels it. The carried (selected hotbar slot) item is flushed
-    /// first, as vanilla's `ensureHasSentCarriedItem` does, so a `select_hotbar_slot`
-    /// immediately before this call is seen by the server. Horizon's default mode
-    /// (integrated singleplayer and multiplayer) runs over `remote`, so `send_play`
-    /// queues the `UseItemOn` packet; in the local in-frame mode (without `remote`)
-    /// `send_play` returns `false` and nothing is sent.
+    /// face (`0..=5`; a face above `5` is refused, sending nothing), the cursor at the centre
+    /// of the block, not inside the block, and sequence 0; nothing is predicted on this client.
+    /// True when `send_play` queued it: false, sending nothing, with no logged-in client world,
+    /// for a face above `5`, or when a mod's `client_packet_send` cancels it. The carried
+    /// (selected hotbar slot) item is flushed first, as vanilla's `ensureHasSentCarriedItem`
+    /// does, so a `select_hotbar_slot` immediately before this call is seen by the server.
+    /// Horizon's default mode (integrated singleplayer and multiplayer) runs over `remote`,
+    /// so the `UseItemOn` packet is queued; otherwise nothing is sent.
     pub(super) fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool {
         if self.native_session().is_none() {
             return false;
         }
+        if face > 5 {
+            return false;
+        }
         self.remote_send_carried();
-        let face = i32::from(face.min(5));
         let hand = i32::from(offhand);
         self.send_play(S::UseItemOn(play::UseItemOn {
             hand,
             pos,
-            face,
+            face: i32::from(face),
             cursor: [0.5, 0.5, 0.5],
             inside: false,
             world_border: false,
@@ -515,11 +503,11 @@ impl Game<'_> {
 
     /// Asks the server to move the camera to the player `uuid` names, as the spectator menu's
     /// Teleport to Player does (`ServerboundTeleportToEntityPacket`): the halves are the
-    /// UUID's most and least significant 64 bits. True when `send_play` queued it: false,
-    /// sending nothing, with no logged-in client world or when a mod's `client_packet_send`
-    /// cancels it.
+    /// UUID's most and least significant 64 bits. Refused, sending nothing, with no logged-in
+    /// client world, when the local player is not a spectator, or when a mod's
+    /// `client_packet_send` cancels it.
     pub(super) fn send_spectator_teleport(&mut self, uuid: [u64; 2]) -> bool {
-        if self.native_session().is_none() {
+        if self.native_session().is_none() || !self.spectator() {
             return false;
         }
         let uuid = (u128::from(uuid[0]) << 64) | u128::from(uuid[1]);
@@ -1183,7 +1171,7 @@ pub(super) mod tests {
             };
             let hotbar0 = ItemStack {
                 stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:stick".into(),
+                item: "minecraft:iron_chestplate".into(),
                 count: 1,
                 damage: 0,
                 extra: None,
@@ -1199,11 +1187,13 @@ pub(super) mod tests {
             );
             assert_eq!(
                 game.armor[1].as_ref().map(|s| (s.item.as_ref(), s.count)),
-                Some(("minecraft:stick", 1)),
+                Some(("minecraft:iron_chestplate", 1)),
                 "chest armor now holds what was in slot 0"
             );
             assert_eq!(
-                game.inventory[0].as_ref().map(|s| (s.item.as_ref(), s.count)),
+                game.inventory[0]
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
                 Some(("minecraft:diamond_chestplate", 1)),
                 "chest plate moved to slot 0"
             );
@@ -1269,70 +1259,65 @@ pub(super) mod tests {
         });
     }
 
-    /// `click_menu_name` accepts a remote server with no menu open: `remote_menu().1` is
+    /// `can_click_menu_slot` accepts a remote server with no menu open: `remote_menu().1` is
     /// `"inventory"`, and both an inventory slot and the armor slot 501 map in it.
     #[ignore = "daily"]
     #[test]
-    fn click_menu_name_accepts_remote_without_menu() {
+    fn can_click_menu_slot_accepts_remote_without_menu() {
         with_client_game(|game| {
             let _server = logged_client(game);
             game.remote.as_mut().unwrap().menu.set(None);
-            assert_eq!(
-                game.click_menu_name(0, false),
-                Some("inventory".to_owned()),
-                "inventory slot maps"
-            );
-            assert_eq!(
-                game.click_menu_name(501, true),
-                Some("inventory".to_owned()),
+            assert!(game.can_click_menu_slot(0, false), "inventory slot maps");
+            assert!(
+                game.can_click_menu_slot(501, true),
                 "armor slot maps (chest requirement met)"
             );
         });
     }
 
-    /// `click_menu_name` rejects a remote server with a non-inventory menu open: slot 501
+    /// `can_click_menu_slot` rejects a remote server with a non-inventory menu open: slot 501
     /// does not map in a furnace menu, so neither an inventory slot nor the armor slot map
     /// when the chest requirement is applied.
     #[ignore = "daily"]
     #[test]
-    fn click_menu_name_refuses_remote_furnace_menu() {
+    fn can_click_menu_slot_refuses_remote_furnace_menu() {
         with_client_game(|game| {
             let _server = logged_client(game);
-            game.remote.as_mut().unwrap()
-                .menu.set(Some((1, "minecraft:furnace".to_owned())));
-            assert_eq!(
-                game.click_menu_name(0, true),
-                None,
+            game.remote
+                .as_mut()
+                .unwrap()
+                .menu
+                .set(Some((1, "minecraft:furnace".to_owned())));
+            assert!(
+                !game.can_click_menu_slot(0, true),
                 "furnace: slot 0 refused (armor slot 501 absent)"
             );
-            assert_eq!(
-                game.click_menu_name(501, true),
-                None,
+            assert!(
+                !game.can_click_menu_slot(501, true),
                 "furnace: armor slot refused"
             );
         });
     }
 
-    /// `click_menu_name` refuses the creative screen: it is no longer accepted locally
-    /// (only `Screen::Inventory` without station/container), so creative-screen tabs are
-    /// never clicked.
+    /// `can_click_menu_slot` refuses the creative screen: the creative screen is rejected
+    /// before the menu is consulted, so creative-screen tabs are never clicked. A logged-in
+    /// remote session is required so the remote creative-screen guard is actually exercised.
     /// Ignored in unit tests: `with_client_game` needs `HORIZON_TEST_RESOURCES` (daily job only).
     #[ignore = "daily"]
     #[test]
-    fn click_menu_name_refuses_creative_menu() {
+    fn can_click_menu_slot_refuses_creative_menu() {
         use crate::game::Screen;
         with_client_game(|game| {
+            let _server = logged_client(game);
             game.screen = Screen::Creative;
             game.station = None;
             game.container = None;
-            assert_eq!(
-                game.click_menu_name(0, false),
-                None,
+            assert!(
+                !game.can_click_menu_slot(0, false),
                 "creative: hotbar slot refused"
             );
-            assert_eq!(
-                game.click_menu_name(501, true),
-                None,
+            assert!(
+                !game.can_click_menu_slot(501, true),
                 "creative: armor slot refused"
             );
         });
@@ -1389,7 +1374,9 @@ pub(super) mod tests {
             assert_eq!(game.inventory[9].as_ref().map(|s| s.count), Some(7));
             assert_eq!(game.inventory[10].as_ref().map(|s| s.count), Some(4));
             assert_eq!(
-                game.inventory[0].as_ref().map(|s| (s.item.as_ref(), s.count)),
+                game.inventory[0]
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
                 Some(("minecraft:stick", 1)),
                 "hotbar bridge slot 0 intact"
             );
@@ -1417,12 +1404,81 @@ pub(super) mod tests {
             game.carried = Some(ItemStack::new("minecraft:stick", 1));
             let before = game.inventory.clone();
             let carried_before = game.carried.clone();
-            assert!(
-                !game.swap_inventory_slots(9, 10),
-                "carried stack: refuses"
-            );
+            assert!(!game.swap_inventory_slots(9, 10), "carried stack: refuses");
             assert_eq!(game.inventory, before, "inventory unchanged");
             assert_eq!(game.carried, carried_before, "carried unchanged");
+        });
+    }
+
+    /// `send_use_item_on` refuses a face above `5`, sending nothing; faces `0..=5` are accepted.
+    #[ignore = "daily"]
+    #[test]
+    fn send_use_item_on_refuses_face_above_5() {
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            assert!(
+                !game.send_use_item_on([0, 0, 0], 6, false),
+                "face 6 refused"
+            );
+            assert!(
+                !game.send_use_item_on([0, 0, 0], 255, false),
+                "face 255 refused"
+            );
+            assert!(
+                game.send_use_item_on([0, 0, 0], 5, false),
+                "face 5 accepted"
+            );
+            assert!(
+                game.send_use_item_on([0, 0, 0], 0, false),
+                "face 0 accepted"
+            );
+        });
+    }
+
+    /// `send_spectator_teleport` refuses when the local player is not a spectator.
+    #[ignore = "daily"]
+    #[test]
+    fn send_spectator_teleport_refuses_non_spectator() {
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            assert!(
+                !game.send_spectator_teleport([0, 0]),
+                "non-spectator teleport refused"
+            );
+        });
+    }
+
+    /// `local_chest_armor` returns `None` when the chest armor slot is empty and `Some`
+    /// when occupied; `local_selected_slot`, `local_rotation` and the `local_is_*` reads
+    /// work on a logged-in client.
+    #[ignore = "daily"]
+    #[test]
+    fn local_chest_armor_and_local_reads_smoke() {
+        use crate::game::Screen;
+        use horizon_client::items::ItemStack;
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            assert_eq!(game.local_chest_armor(), None, "empty chest armor slot");
+            let chest = ItemStack {
+                stack_id: horizon_core::provenance::StackId::NONE,
+                item: "minecraft:iron_chestplate".into(),
+                count: 1,
+                damage: 0,
+                extra: None,
+            };
+            game.armor[1] = Some(chest.clone());
+            assert_eq!(
+                game.local_chest_armor().as_ref().map(|s| s.item.as_ref()),
+                Some("minecraft:iron_chestplate"),
+                "occupied chest armor slot"
+            );
+            assert!(game.local_selected_slot().is_some(), "selected slot reads");
+            assert!(game.local_rotation().is_some(), "rotation reads");
+            let _ground = game.local_is_on_ground();
+            let _flying = game.local_is_flying();
+            let _swimming = game.local_is_swimming();
+            let _fall_flying = game.local_is_fall_flying();
+            game.screen = Screen::Inventory;
         });
     }
 }
