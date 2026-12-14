@@ -117,11 +117,12 @@ horizon-client game::mounts::tests::saddling_and_armouring_play_at_pitch_one_fro
 horizon-client game::native_block_entity_transform_tests::structure_transform_placement_rotations_mirrors_unset_and_refusal lib daily child-process
 horizon-client game::native_chat_recipients_tests::a_chat_line_hidden_from_one_receiver_reaches_the_others lib daily resources
 horizon-client game::native_chat_recipients_tests::say_and_me_are_asked_per_receiver_and_a_whisper_is_not lib daily resources
-horizon-client game::native_client_session::tests::click_menu_name_accepts_creative_menu lib daily resources
 horizon-client game::native_client_session::tests::click_menu_name_accepts_remote_without_menu lib daily resources
+horizon-client game::native_client_session::tests::click_menu_name_refuses_creative_menu lib daily resources
 horizon-client game::native_client_session::tests::click_menu_name_refuses_remote_furnace_menu lib daily resources
 horizon-client game::native_client_session::tests::fishing_hook_read_follows_the_local_players_bobber lib daily resources
-horizon-client game::native_client_session::tests::swap_chest_armor_refuses_without_inventory_menu lib daily resources
+horizon-client game::native_client_session::tests::swap_chest_armor_moves_armor_to_slot_0_with_remote_no_menu lib daily resources
+horizon-client game::native_client_session::tests::swap_chest_armor_refuses_on_creative_screen lib daily resources
 horizon-client game::native_client_session::tests::swap_chest_armor_refuses_with_chest_open lib daily resources
 horizon-client game::native_client_session::tests::swap_inventory_slots_refuses_without_screen lib daily resources
 horizon-client game::native_client_session::tests::swap_inventory_slots_same_item_type_documented lib daily resources

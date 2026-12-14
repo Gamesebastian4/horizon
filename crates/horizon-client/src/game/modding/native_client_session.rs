@@ -327,16 +327,12 @@ impl Game<'_> {
             return false;
         }
         match (a < 9, b < 9) {
-            (_, true) => return self.tweak_click(a, b as i32, horizon_client::menu::Input::Swap),
-            (true, false) => {
-                return self.tweak_click(b, a as i32, horizon_client::menu::Input::Swap)
-            }
+            (_, true) => self.tweak_click(a, b as i32, horizon_client::menu::Input::Swap),
+            (true, false) => self.tweak_click(b, a as i32, horizon_client::menu::Input::Swap),
             // Both in the backpack: hotbar slot 0 acts as a bridge (3 SWAP clicks restore slot 0).
-            (false, false) => {
-                return [a, b, a]
-                    .into_iter()
-                    .all(|s| self.tweak_click(s, 0, horizon_client::menu::Input::Swap))
-            }
+            (false, false) => [a, b, a]
+                .into_iter()
+                .all(|s| self.tweak_click(s, 0, horizon_client::menu::Input::Swap)),
         }
     }
 

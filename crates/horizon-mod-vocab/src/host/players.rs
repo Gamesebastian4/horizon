@@ -423,9 +423,7 @@ pub trait PlayersClientHost {
     /// A hotbar key swaps with one SWAP click; two backpack slots swap through
     /// hotbar slot 0 as a bridge (three SWAP clicks, slot 0 restored). The
     /// inventory is the server's: the swap goes as the clicks a player makes
-    /// on it, one SWAP click with the hotbar key `slot_b` held over `slot_a` when
-    /// `slot_b` is a hotbar slot (0..9), and the left clicks that carry what `slot_a` held
-    /// over to `slot_b` otherwise. They are predicted on this client
+    /// on it using SWAP clicks only. They are predicted on this client
     /// ([`Self::local_inventory`] answers the swap at once) and each one goes out
     /// as a `ContainerClick`, so the server ends with the inventory this client
     /// draws. Horizon's default mode (integrated singleplayer and multiplayer) runs
